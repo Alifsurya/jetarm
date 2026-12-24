@@ -1,0 +1,60 @@
+{
+  "meta": {
+    "profile_id": "sim3d_virtual_v1",
+    "status": "SIM_ONLY_VIRTUAL_CAMERA",
+    "source": "simulate_3d.py --fit-colors: PyBullet virtual camera, lighting presets ['normal', 'dim', 'bright', 'shadow'], min/max of 10x10 px patches + margin [25, 12, 12]; not a JetArm camera profile"
+  },
+  "colors": {
+    "merah": {
+      "lower": [
+        25,
+        152,
+        140
+      ],
+      "upper": [
+        165,
+        216,
+        195
+      ],
+      "bgr": [
+        0,
+        0,
+        255
+      ]
+    },
+    "hijau": {
+      "lower": [
+        56,
+        48,
+        147
+      ],
+      "upper": [
+        253,
+        111,
+        213
+      ],
+      "bgr": [
+        0,
+        255,
+        0
+      ]
+    },
+    "biru": {
+      "lower": [
+        20,
+        130,
+        41
+      ],
+      "upper": [
+        159,
+        168,
+        103
+      ],
+      "bgr": [
+        255,
+        0,
+        0
+      ]
+    }
+  }
+}

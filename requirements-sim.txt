@@ -1,0 +1,4 @@
+# Laptop-only 3D simulation (SIM-01). Not needed on the Jetson; the main program never imports it.
+# Windows: PyPI has no PyBullet wheel -> needs Microsoft C++ Build Tools, or use conda-forge
+# (see docs/simulation.md). numpy/opencv-python come from requirements.txt.
+pybullet

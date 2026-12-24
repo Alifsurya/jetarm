@@ -1,0 +1,297 @@
+"""SIM-01: model/config/objects without PyBullet; headless PyBullet scene when installed."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+
+ROOT = os.path.join(os.path.dirname(__file__), "..")
+sys.path.insert(0, ROOT)
+from simulation import model  # noqa: E402
+
+try:
+    import pybullet  # noqa: F401
+    HAVE_PB = True
+except ImportError:
+    HAVE_PB = False
+
+
+class ModelTest(unittest.TestCase):
+    def setUp(self):
+        self.cfg = model.load_config()
+
+    def test_urdf_joints_and_meshes(self):
+        d = tempfile.mkdtemp()
+        try:
+            text = model.build_urdf(self.cfg["robot"], os.path.join(d, "meshes"))
+            meshes = [m.get("filename") for m in ET.fromstring(text.split("\n", 1)[1]).iter("mesh")]
+            self.assertGreater(len(meshes), 10)  # custom meshes, not only primitives
+            self.assertTrue(all(os.path.isfile(os.path.join(d, m)) for m in meshes))
+        finally:
+            shutil.rmtree(d)
+        root = ET.fromstring(text.split("\n", 1)[1])
+        joints = {j.get("name"): j for j in root.findall("joint")}
+        arm, grip = self.cfg["robot"]["arm_joints"], self.cfg["robot"]["gripper_joints"]
+        self.assertEqual([joints[n].get("type") for n in arm], ["revolute"] * 5)
+        self.assertEqual([joints[n].get("type") for n in grip], ["prismatic"] * 2)
+        links = {l.get("name") for l in root.findall("link")}
+        self.assertTrue({"base_link", "link1", "link5", "gripper_servo_link"} <= links)
+        self.assertEqual(self.cfg["robot"]["status"], "APPROXIMATE_MODEL")
+        for n in arm:
+            lim = joints[n].find("limit")
+            self.assertLess(float(lim.get("lower")), float(lim.get("upper")))
+
+    def test_zones_and_objects_follow_contracts(self):
+        zones = self.cfg["map"]["zones"]
+        with open(os.path.join(ROOT, "config", "waste_items.json"), encoding="utf-8") as f:
+            w = json.load(f)
+        self.assertEqual({z["class_id"]: z["zone_id"] for z in zones}, w["drop_zones"])  # existing mapping
+        specs, _ = model.object_specs(self.cfg)
+        self.assertEqual(len(specs), 15)
+        self.assertEqual([s["item_id"] for s in specs[3:]], [c["item_id"] for c in w["classes"]])
+        self.assertEqual([s["class_id"] for s in specs[3:]], [c["category"] for c in w["classes"]])
+        self.assertEqual([s["class_id"] for s in specs[:3]], ["color_red", "color_green", "color_blue"])
+        ar = model.areas(self.cfg)
+        rec, mk, mp = ar["RECOGNITION"], ar["CALIBRATION_MARKER"], model.map_rect(self.cfg)
+        inside = lambda s, r, m=0: all(abs(s["xy"][k] - r["center"][k]) + m <= r["size"][k] / 2 for k in (0, 1))
+        for i, s in enumerate(specs):
+            h = s["size"] / 2
+            if s["placement"] == "recognition_area":
+                self.assertTrue(inside(s, rec, h))
+            else:  # staging strip outside the map, never on a drop zone
+                self.assertFalse(inside(s, mp))
+            self.assertTrue(any(abs(s["xy"][k] - mk["center"][k]) >= h + mk["size"][k] / 2 for k in (0, 1)))  # off marker
+            for o in specs[i + 1:]:  # no overlap
+                self.assertTrue(any(abs(s["xy"][k] - o["xy"][k]) >= h + o["size"] / 2 for k in (0, 1)))
+        self.assertGreaterEqual(sum(s["placement"] == "recognition_area" for s in specs), 10)
+
+    def test_map_layout_from_official_image(self):
+        z = {d["zone_id"]: d["center"] for d in model.zones(self.cfg)}
+        self.assertEqual(model.px_to_xy(self.cfg, *self.cfg["map"]["robot_px"]), [0.0, 0.0])
+        for k in ("DROP_COLOR_RED", "DROP_COLOR_GREEN", "DROP_COLOR_BLUE"):
+            self.assertGreater(z[k][1], 0.1)  # colour zones on the robot's left (+Y), K3
+        for k in ("DROP_WASTE_FOOD", "DROP_WASTE_RESIDUAL", "DROP_WASTE_HAZARDOUS", "DROP_WASTE_RECYCLABLE"):
+            self.assertLess(z[k][1], -0.1)  # waste zones on the right
+        self.assertGreater(z["DROP_COLOR_RED"][0], z["DROP_COLOR_GREEN"][0])  # red tile nearest the front
+        self.assertGreater(model.areas(self.cfg)["RECOGNITION"]["center"][0], 0.1)  # in front of the base
+
+    def test_triangulation_nonconvex(self):
+        from simulation import meshes
+        poly = meshes.gear(0.006, 0.008, 12)
+        self.assertEqual(len(meshes.triangulate(poly)), len(poly) - 2)
+        hook = [(-1, 0), (1, 0), (1, 2), (0.2, 3), (-1.2, 3), (-1.2, 2.6), (-1, 2.4)]
+        self.assertEqual(len(meshes.triangulate(hook)), len(hook) - 2)
+        self.assertIn("vn ", meshes.card_block(0.04).obj())
+
+    def test_bad_config_rejected(self):
+        d = tempfile.mkdtemp()
+        try:
+            bad = dict(self.cfg)
+            bad["map"] = dict(self.cfg["map"], zones=self.cfg["map"]["zones"][:6])
+            p = os.path.join(d, "c.json")
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump(bad, f)
+            with self.assertRaises(ValueError):
+                model.load_config(p)
+        finally:
+            shutil.rmtree(d)
+
+    def test_main_program_never_imports_pybullet(self):
+        code = ("import sys, main, sorting_gui, sort_dry_run, live_vision, sorting.controller, robot.mock_adapter; "
+                "print('pybullet' in sys.modules or 'simulation' in sys.modules)")
+        out = subprocess.check_output([sys.executable, "-c", code], cwd=ROOT).decode().strip()
+        self.assertEqual(out.splitlines()[-1], "False")
+        for f in ("simulation/model.py", "simulation/world.py", "simulate_3d.py"):
+            with open(os.path.join(ROOT, f), encoding="utf-8") as fh:
+                src = fh.read()
+            for mod in ("rospy", "serial", "robot.", "sorting."):
+                self.assertNotIn("import " + mod, src)
+
+
+@unittest.skipUnless(HAVE_PB, "pybullet not installed (laptop-only, requirements-sim.txt)")
+class HeadlessSimTest(unittest.TestCase):
+    def setUp(self):
+        from simulation.world import JetArmSim
+        self.d = tempfile.mkdtemp()
+        cfg = model.load_config()
+        self.sim = JetArmSim(cfg, gui=False, out_dir=self.d)
+
+    def tearDown(self):
+        self.sim.close()
+        shutil.rmtree(self.d)
+
+    def test_scene_loaded(self):
+        s = self.sim
+        self.assertEqual(s.model_status, "APPROXIMATE_MODEL")
+        self.assertEqual((len(s.arm), len(s.grip), len(s.zones), len(s.objects)), (5, 2, 7, 15))
+        self.assertIn("RECOGNITION", s.areas)
+        self.assertIn("cards", s.assets)
+        self.assertIn("map", s.assets)
+
+    def test_joints_and_gripper_move(self):
+        s = self.sim
+        q = [0.3, 0.4, 0.5, -0.3, 0.6]
+        s.set_arm(q)
+        s.set_gripper(1.0)
+        s.step(480)
+        for a, b in zip(s.joints(s.arm), q):
+            self.assertAlmostEqual(a, b, delta=0.05)
+        opened = s.joints(s.grip)
+        self.assertTrue(all(v > 0.008 for v in opened))
+        s.set_gripper(0.0)
+        s.step(480)
+        self.assertTrue(all(v < 0.002 for v in s.joints(s.grip)))
+
+    def test_demo_touches_nothing(self):  # SIM-01 demo only moves joints/gripper, no contact
+        import pybullet as p
+        import simulate_3d
+        s, t = self.sim, 0.0
+        while t < 8.0:
+            q, g = simulate_3d.demo_targets(s.cfg, t)
+            s.set_arm(q)
+            s.set_gripper(g)
+            s.step()
+            t += 1.0 / 240
+            self.assertEqual(p.getContactPoints(bodyA=s.robot, **s.k), ())
+
+    def test_cameras(self):
+        from simulation.world import VIEWS
+        self.assertEqual(VIEWS, ("perspective", "front", "side", "top_down"))
+        for name in VIEWS:
+            img = self.sim.camera(name)
+            self.assertEqual(img.shape, (480, 640, 3))
+            self.assertGreater(img.std(), 5)  # not a blank frame
+
+    def test_cli_headless(self):
+        out = subprocess.check_output([sys.executable, "simulate_3d.py", "--headless", "--seconds", "0.5",
+                                       "--snapshot", self.d], cwd=ROOT).decode()
+        self.assertIn("objects: 15 (", out)
+        self.assertIn("| zones: 7 |", out)
+        for name in ("perspective", "front", "side", "top_down"):
+            self.assertTrue(os.path.isfile(os.path.join(self.d, name + ".png")))
+
+
+class VisionLogicTest(unittest.TestCase):  # SIM-03 parts without PyBullet
+    def test_project_and_score(self):
+        from simulation import camera_vision as cv
+        eye = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]  # identity view/proj (column-major)
+        px = cv.project(eye, eye, (640, 480), [[0, 0, 0.5], [1, 1, 0.5], [-1, -1, 0.5]])
+        self.assertEqual(px.tolist(), [[320, 240], [640, 0], [0, 480]])
+        truth = [{"name": "color_red", "class_id": "color_red", "item_id": None, "xy": [0.2, 0.0]},
+                 {"name": "plate", "class_id": "recyclable_waste", "item_id": "plate", "xy": [0.2, 0.05]},
+                 {"name": "ketchup", "class_id": "hazardous_waste", "item_id": "ketchup", "xy": [0.15, 0.0]},
+                 {"name": "unknown_0", "class_id": None, "item_id": None, "xy": [0.25, 0.0]}]
+        det = lambda c, i, xy, st=True: {"class_id": c, "item_id": i, "world_xy_m": xy, "stable": st}
+        r = cv.score([det("color_red", None, [0.203, 0.0]), det("recyclable_waste", "umbrella", [0.2, 0.05]),
+                      det("food_waste", "banana_peel", [0.25, 0.001]), det("hazardous_waste", "ketchup", [0.15, 0.0], False)],
+                     truth, 15)
+        self.assertEqual((r["correct"], r["wrong"], r["false_accept"], r["missed"]), (1, 1, 1, ["ketchup"]))
+        self.assertEqual(r["err_mm"], [3.0, 0.0])  # unstable detection never counts
+
+    def test_recognition_never_reads_ground_truth(self):
+        with open(os.path.join(ROOT, "simulation", "camera_vision.py"), encoding="utf-8") as f:
+            src = f.read()
+        step = src[src.index("    def step(self, rgb):"):src.index("def draw(")]
+        for banned in ("ground_truth", "objects", "body", "getBasePosition", "segmentation", "class_id\"] =",
+                       "pybullet"):
+            self.assertNotIn(banned, step)
+        self.assertNotIn("import pybullet", src)
+        with open(os.path.join(ROOT, "simulation", "world.py"), encoding="utf-8") as f:
+            self.assertIn("flags=p.ER_NO_SEGMENTATION_MASK", f.read())
+        cfg = model.load_config()
+        self.assertEqual(cfg["vision"]["colors"], "config/colors_sim3d.json")  # hardware/demo profiles untouched
+        with open(os.path.join(ROOT, cfg["vision"]["colors"]), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["meta"]["status"], "SIM_ONLY_VIRTUAL_CAMERA")
+        self.assertEqual(set(cfg["cameras"]["jetarm"]["lighting"]) - {"_note"}, {"normal", "dim", "bright", "shadow"})
+
+
+@unittest.skipUnless(HAVE_PB, "pybullet not installed (laptop-only, requirements-sim.txt)")
+class VirtualCameraTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from simulation import camera_vision as cv
+        from simulation.world import JetArmSim
+        cls.cv, cls.d = cv, tempfile.mkdtemp()
+        guarded = ("config/calibration_sim.json", "config/calibration_hardware.template.json", "config/colors.json",
+                   "config/colors_public_v1.json")
+        cls.before = {g: os.path.getmtime(os.path.join(ROOT, g)) for g in guarded}
+        cls.sim = JetArmSim(model.load_config(), gui=False, out_dir=cls.d)
+        cls.vis = cv.setup(cls.sim)
+        cls.cards = not cls.sim.assets["cards"].startswith("pending")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.sim.close()
+        shutil.rmtree(cls.d)
+
+    def run_scene(self, names, extra=(), light="normal"):
+        self.sim.place(names, extra)
+        self.sim.step(120)
+        self.vis.stab.reset()
+        for _ in range(3):
+            dets, rej, frame = self.vis.step(self.sim.jetarm_camera(light))
+        return dets, rej, frame
+
+    def test_frames_valid_per_lighting(self):
+        self.sim.place(["color_red"])
+        means = {}
+        for light in self.cv.LIGHTINGS:
+            img = self.sim.jetarm_camera(light)
+            self.assertEqual((img.shape, img.dtype.name), ((480, 640, 3), "uint8"))
+            self.assertGreater(img.std(), 5)
+            means[light] = img.mean()
+        self.assertLess(means["dim"], means["normal"])
+        self.assertLess(means["normal"], means["bright"])
+        roi = self.vis.ws["roi"]
+        self.assertEqual(self.vis.ws["meta"]["status"], "SIM_ONLY")
+        self.assertGreaterEqual(len(roi), 4)
+        for c in self.vis.cal.values():  # homography from map points; independent validation points
+            self.assertLess(c["residual_val"]["max_mm"], 1.0)
+
+    def test_color_blocks_and_coordinates(self):
+        got, truth = {}, {}
+        for names in (["color_red", "color_green"], ["color_blue"]):  # side cells (near cell: see next test)
+            dets, _, frame = self.run_scene(names)
+            truth.update({t["name"]: t["xy"] for t in self.sim.ground_truth()})  # evaluation only
+            got.update({d["class_id"]: d for d in dets if d["stable"]})
+        self.assertEqual(set(got), {"color_red", "color_green", "color_blue"})
+        for k, d in got.items():
+            self.assertLess(1000 * max(abs(a - b) for a, b in zip(d["world_xy_m"], truth[k])), 10)
+            self.assertEqual(d["reason"], "simulation_only")
+            self.assertFalse(d["valid"])
+        img = self.cv.draw(frame, dets, [], self.vis.ws, self.vis.fps, "normal")
+        self.assertEqual(img.shape, frame.shape)
+
+    def test_waste_cards(self):
+        if not self.cards:
+            self.skipTest("card sheet missing (vendor asset, local only)")
+        dets, _, _ = self.run_scene(["ketchup", "plastic_bottle", "broken_bones"])
+        got = {(d["item_id"], d["class_id"]) for d in dets if d["stable"]}
+        self.assertEqual(got, {("ketchup", "food_waste"), ("plastic_bottle", "recyclable_waste"),
+                               ("broken_bones", "food_waste")})
+
+    def test_block_next_to_marker_rejected(self):  # fail-closed: touches the marker keep-out in the image
+        dets, rej, _ = self.run_scene(["color_red", "color_green", "color_blue"])
+        self.assertNotIn("color_blue", [d["class_id"] for d in dets])
+        self.assertIn(("biru", "roi_edge"), [(r.get("label"), r["reason"]) for r in rej])
+
+    def test_unknown_and_empty(self):
+        dets, rej, _ = self.run_scene([], [tuple(b) for b in self.sim.cfg["vision"]["unknown_blocks"]])
+        self.assertEqual(dets, [])
+        self.assertIn("no_detection", [r["reason"] for r in rej])
+        self.sim.place(["color_red"])
+        self.sim.step(60)
+        self.vis.stab.reset()
+        dets, _, _ = self.vis.step(self.sim.jetarm_camera())
+        self.assertFalse(any(d["stable"] for d in dets))  # one frame: not stable yet, never a target
+
+    def test_guarded_configs_untouched(self):
+        for g, t in self.before.items():
+            self.assertEqual(os.path.getmtime(os.path.join(ROOT, g)), t)
+
+
+if __name__ == "__main__":
+    unittest.main()

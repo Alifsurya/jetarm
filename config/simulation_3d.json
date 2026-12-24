@@ -1,0 +1,110 @@
+{
+  "_note": "SIM-01 3D simulation only. Every size/position/limit here is SIM_ONLY (not measured, not a Hiwonder spec) unless 'status' says otherwise. Never used by calibration, controller or hardware code.",
+  "units": "m",
+  "frame": "origin = robot base centre on the map; +X front, +Y robot left, +Z up (KNOWLEDGE K3)",
+  "robot": {
+    "urdf": null,
+    "_urdf_note": "null -> generated APPROXIMATE_MODEL. To use an official Hiwonder URDF set its path here and list its joint names below.",
+    "status": "APPROXIMATE_MODEL",
+    "link_names_source": "base_link, link1..link5, gripper_servo_link, r_joint: Hiwonder wiki JetArm Jetson Nano ch. 7.1 (geometry not published)",
+    "shape_source": "Hiwonder wiki JetArm Jetson Nano 'Getting Ready' product renders 01.B0pgJLYj.webp (depth camera) and 1.1.BqbRMBsB.webp (monocular camera); proportions estimated from these photos",
+    "camera_variant": "monocular",
+    "_camera_note": "photos show 2 variants on the wrist above the gripper: 'monocular' (USB camera on black bracket) or 'depth' (bar camera). Owner unit not confirmed.",
+    "arm_joints": ["joint1", "joint2", "joint3", "joint4", "joint5"],
+    "gripper_joints": ["r_joint", "l_joint"],
+    "gripper_open_m": [0.014, 0.014],
+    "approx": {
+      "status": "SIM_ONLY (estimated from photos, scale from base box width)",
+      "base_box": [0.12, 0.05],
+      "base_plate": {"length": 0.27, "width": 0.15, "thickness": 0.004, "front_x": 0.072},
+      "bearing": [0.040, 0.010],
+      "turntable": [0.047, 0.003],
+      "shoulder_height": 0.036,
+      "upper_arm": 0.090, "forearm": 0.090, "wrist": 0.046,
+      "link_width": 0.034, "link_depth": 0.036,
+      "servo": [0.024, 0.032, 0.040],
+      "gripper_len": 0.05,
+      "joint_limits_rad": [[-2.09, 2.09], [-1.57, 1.57], [-2.0, 2.0], [-1.9, 1.9], [-2.09, 2.09]],
+      "finger_travel_m": 0.014,
+      "colors": {"green": [0.30, 0.80, 0.28, 1], "black": [0.07, 0.07, 0.08, 1], "silver": [0.78, 0.78, 0.80, 1],
+                 "dark": [0.02, 0.02, 0.02, 1], "board": [0.10, 0.30, 0.15, 1]}
+    },
+    "demo_pose_rad": [0.0, -0.1, 0.7, 0.9, 0.0],
+    "demo_amplitude_rad": [0.8, 0.2, 0.3, 0.3, 1.2],
+    "_demo_note": "joint/gripper demo kept above the objects (SIM-01 has no pick and place)"
+  },
+  "table": {"size": [1.0, 0.9, 0.02], "center_x": 0.06, "status": "SIM_ONLY"},
+  "map": {
+    "status": "layout measured in pixels on the official map image; physical scale SIM_ONLY",
+    "image": "vendor_reference/sim_refs/wiki/15.D3_On-mp.webp",
+    "image_source": "https://wiki.hiwonder.com/projects/JetArm/en/jetarm-jetson-nano/assets/15.D3_On-mp.webp (vendor asset, local only, redistribution not confirmed)",
+    "image_size_px": [776, 558],
+    "width_m": 0.60,
+    "_width_note": "SIM_ONLY: real map size not documented; measure the real map and set width_m",
+    "robot_px": [383, 378],
+    "_robot_px_note": "estimated base centre behind the printed 'Robotic Arm' outline (front of base box on the outline front edge)",
+    "areas_px": [
+      {"id": "RECOGNITION", "rect": [263, 27, 508, 222]},
+      {"id": "CALIBRATION_MARKER", "rect": [365, 100, 401, 136], "note": "keep-out, not a pick target"}
+    ],
+    "zones": [
+      {"zone_id": "DROP_COLOR_RED", "class_id": "color_red", "center_px": [88, 295], "rgba": [0.85, 0.2, 0.15, 1], "printed": "G"},
+      {"zone_id": "DROP_COLOR_GREEN", "class_id": "color_green", "center_px": [88, 385], "rgba": [0.2, 0.7, 0.3, 1], "printed": "R"},
+      {"zone_id": "DROP_COLOR_BLUE", "class_id": "color_blue", "center_px": [88, 474], "rgba": [0.15, 0.35, 0.75, 1], "printed": "B"},
+      {"zone_id": "DROP_WASTE_RESIDUAL", "class_id": "residual_waste", "center_px": [678, 265], "rgba": [0.45, 0.45, 0.45, 1]},
+      {"zone_id": "DROP_WASTE_FOOD", "class_id": "food_waste", "center_px": [678, 345], "rgba": [0.2, 0.7, 0.3, 1]},
+      {"zone_id": "DROP_WASTE_HAZARDOUS", "class_id": "hazardous_waste", "center_px": [678, 425], "rgba": [0.85, 0.25, 0.15, 1]},
+      {"zone_id": "DROP_WASTE_RECYCLABLE", "class_id": "recyclable_waste", "center_px": [678, 505], "rgba": [0.15, 0.35, 0.75, 1]}
+    ],
+    "zone_size_px": 65,
+    "_zone_note": "colour zones by tile colour, not printed letter (K3: red tile prints G, green tile prints R); confirm on the real map. Stacking and tag tiles are out of scope."
+  },
+  "objects": {
+    "status": "SIM_ONLY",
+    "_note": "packing list (Hiwonder wiki 1.1) lists 40 mm and 30 mm wooden blocks; which block carries which card/colour is not verified",
+    "color_block_size": 0.03,
+    "card_block_size": 0.04,
+    "gap": 0.006,
+    "colors": [
+      {"class_id": "color_red", "rgba": [0.85, 0.12, 0.12, 1]},
+      {"class_id": "color_green", "rgba": [0.35, 0.75, 0.2, 1]},
+      {"class_id": "color_blue", "rgba": [0.1, 0.35, 0.85, 1]}
+    ],
+    "wood_rgb": [222, 196, 160],
+    "card_texture_px": 400
+  },
+  "waste_config": "config/waste_items.json",
+  "out_dir": "output/simulation",
+  "cameras": {
+    "status": "SIM_ONLY viewpoints (not the JetArm camera pose/intrinsics)",
+    "perspective": {"eye": [0.55, -0.45, 0.42], "target": [0.05, 0.0, 0.12], "fov": 45, "size": [640, 480]},
+    "front": {"eye": [0.75, 0.0, 0.18], "target": [0.0, 0.0, 0.14], "fov": 40, "size": [640, 480]},
+    "side": {"eye": [0.0, -0.75, 0.18], "target": [0.0, 0.0, 0.14], "fov": 40, "size": [640, 480]},
+    "top_down": {"eye": [0.075, 0.0, 1.0], "target": [0.075, 0.0, 0.0], "up": [1, 0, 0], "fov": 40, "size": [640, 480]},
+    "jetarm": {
+      "status": "SIM_ONLY: wrist camera of the APPROXIMATE_MODEL (lens position from the generated model, monocular variant); pose, FOV and resolution are not measured JetArm values",
+      "link": "link4",
+      "offset_m": [-0.031, 0.0, 0.0565],
+      "observe_pose_rad": [0.0, -0.3, 1.2, 1.8, 0.0],
+      "_observe_note": "SIM_ONLY observation pose: camera ~0.2 m above the map, tilted ~25 deg forward onto the recognition area",
+      "fov": 42, "size": [640, 480], "near": 0.01, "far": 2.0, "supersample": 2,
+      "lighting": {
+        "_note": "virtual renderer presets (ambient/diffuse/specular coefficients, light direction); not lux, not lab conditions",
+        "normal": {"direction": [0.4, -0.3, 1.0], "ambient": 0.6, "diffuse": 0.35, "specular": 0.05, "shadow": 0},
+        "dim": {"direction": [0.4, -0.3, 1.0], "ambient": 0.3, "diffuse": 0.15, "specular": 0.02, "shadow": 0},
+        "bright": {"direction": [0.4, -0.3, 1.0], "ambient": 0.85, "diffuse": 0.45, "specular": 0.1, "shadow": 0},
+        "shadow": {"direction": [-0.6, 0.9, 0.5], "ambient": 0.45, "diffuse": 0.6, "specular": 0.05, "shadow": 1}
+      }
+    }
+  },
+  "vision": {
+    "status": "SIM_ONLY virtual calibration; never written to config/calibration_*.json or used by hardware",
+    "colors": "config/colors_sim3d.json",
+    "_colors_note": "SIM_ONLY LAB profile made by simulate_3d.py --fit-colors; hardware/demo profiles untouched",
+    "plane_z_m": {"lab_color": 0.03, "waste_orb_ncc": 0.04},
+    "_plane_note": "pixel->world homography per detector: top face height of the SIM_ONLY block sizes (color 30 mm, card 40 mm)",
+    "min_hits": 3, "max_dist_px": 20, "match_mm": 15,
+    "unknown_blocks": [[0.03, [0.85, 0.75, 0.1, 1]], [0.04, [0.87, 0.77, 0.63, 1]]],
+    "_unknown_note": "evaluation: yellow block and blank wooden block, no class; must not be accepted"
+  }
+}

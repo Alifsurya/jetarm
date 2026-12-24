@@ -1,0 +1,229 @@
+"""SIM-01 PyBullet scene: table, textured official map (or plain fallback), 7 zones, objects, robot,
+4 SIM_ONLY cameras; SIM-03 virtual wrist camera, lighting presets, object placement for vision tests. Simulation only: no ROS, no serial, no servo; robot/ and sorting/ untouched."""
+import os
+
+import pybullet as p
+
+from simulation import meshes as M
+from simulation import model
+
+VIEWS = ("perspective", "front", "side", "top_down")
+
+
+class JetArmSim(object):
+    def __init__(self, cfg, gui=False, out_dir=None):
+        self.cfg, self.gui = cfg, gui
+        self.out_dir = out_dir or model._abs(cfg["out_dir"])
+        self.cid = p.connect(p.GUI if gui else p.DIRECT)
+        self.k = dict(physicsClientId=self.cid)
+        p.setGravity(0, 0, -9.81, **self.k)
+        if gui:
+            p.configureDebugVisualizer(p.COV_ENABLE_SHADOWS, 1, **self.k)
+        specs, wcfg = model.object_specs(cfg)
+        self.assets = model.textures(cfg, specs, wcfg, self.out_dir)
+        self.areas = model.areas(cfg)
+        self.zones = {z["zone_id"]: z for z in model.zones(cfg)}
+        self._table()
+        self._map()
+        urdf, self.model_status = model.robot_urdf_path(cfg, self.out_dir)
+        self.robot = p.loadURDF(urdf, [0, 0, 0], useFixedBase=True, **self.k)
+        names = {p.getJointInfo(self.robot, j, **self.k)[1].decode(): j for j in range(p.getNumJoints(self.robot, **self.k))}
+        missing = [n for n in cfg["robot"]["arm_joints"] + cfg["robot"]["gripper_joints"] if n not in names]
+        if missing:
+            raise ValueError("URDF lacks joints %s" % missing)
+        self.arm = [names[n] for n in cfg["robot"]["arm_joints"]]
+        self.grip = [names[n] for n in cfg["robot"]["gripper_joints"]]
+        self.objects, self._extra = {}, []
+        self._objects(specs)
+        if gui:
+            p.addUserDebugText("SIMULATION ONLY - %s, SIM_ONLY sizes" % self.model_status, [-0.25, 0.3, 0.42],
+                               [0.8, 0, 0], 1.1, **self.k)
+
+    # ------------------------------------------------------------ scene
+    def _body(self, vis, pos, col=-1, mass=0):
+        return p.createMultiBody(mass, col, vis, pos, **self.k)
+
+    def _table(self):
+        t = self.cfg["table"]["size"]
+        half = [t[0] / 2, t[1] / 2, t[2] / 2]
+        col = p.createCollisionShape(p.GEOM_BOX, halfExtents=half, **self.k)
+        vis = p.createVisualShape(p.GEOM_BOX, halfExtents=half, rgbaColor=[0.62, 0.47, 0.33, 1], **self.k)
+        self.table = self._body(vis, [self.cfg["table"]["center_x"], 0, -t[2] / 2], col)
+
+    def _plate(self, center, size, rgba, z):
+        vis = p.createVisualShape(p.GEOM_BOX, halfExtents=[size[0] / 2, size[1] / 2, 0.0005], rgbaColor=rgba, **self.k)
+        return self._body(vis, [center[0], center[1], z])
+
+    def _map(self):
+        r = model.map_rect(self.cfg)
+        tex = self.assets.get("map_texture")
+        if tex:  # official map image as table-top texture
+            obj = M.write(M.textured_quad(r["size"][1], r["size"][0]), os.path.join(self.out_dir, "meshes", "map.obj"))
+            vis = p.createVisualShape(p.GEOM_MESH, fileName=obj, **self.k)
+            self.map_body = self._body(vis, [r["center"][0], r["center"][1], 0.0006])
+            p.changeVisualShape(self.map_body, -1, rgbaColor=[1, 1, 1, 1], textureUniqueId=p.loadTexture(tex, **self.k),
+                                **self.k)
+        else:  # fallback: plain plates from the measured layout
+            self.map_body = self._plate(r["center"], r["size"], [0.97, 0.97, 0.97, 1], 0.0005)
+            for a in self.areas.values():
+                self._plate(a["center"], a["size"], [0.9, 0.9, 0.8, 1], 0.0012)
+            for z in self.zones.values():
+                self._plate(z["center"], z["size"], z["rgba"], 0.0012)
+        if self.gui:
+            for z in self.zones.values():
+                p.addUserDebugText(z["zone_id"].replace("DROP_", ""), [z["center"][0], z["center"][1], 0.012],
+                                   [0, 0, 0], 0.7, **self.k)
+
+    def _objects(self, specs):
+        for s in specs:
+            half = [s["size"] / 2] * 3
+            col = p.createCollisionShape(p.GEOM_BOX, halfExtents=half, **self.k)
+            if s.get("texture"):
+                obj = M.write(M.card_block(s["size"]), os.path.join(self.out_dir, "meshes", "card_%g.obj" % s["size"]))
+                vis = p.createVisualShape(p.GEOM_MESH, fileName=obj, **self.k)
+            else:
+                vis = p.createVisualShape(p.GEOM_BOX, halfExtents=half, rgbaColor=s["rgba"], **self.k)
+            body = self._body(vis, [s["xy"][0], s["xy"][1], s["size"] / 2 + 0.001], col, 0.03)
+            if s.get("texture"):
+                p.changeVisualShape(body, -1, rgbaColor=[1, 1, 1, 1], textureUniqueId=p.loadTexture(s["texture"], **self.k),
+                                    **self.k)
+            self.objects[s["name"]] = dict(s, body=body)
+
+    # ------------------------------------------------------------ control (simulation joints only)
+    def set_arm(self, q):
+        for j, v in zip(self.arm, q):
+            p.setJointMotorControl2(self.robot, j, p.POSITION_CONTROL, targetPosition=v, force=5, **self.k)
+
+    def set_gripper(self, opening):
+        """opening 0 (closed) .. 1 (open); one command drives both fingers (mirrored)."""
+        opening = min(max(float(opening), 0.0), 1.0)
+        for j, full in zip(self.grip, self.cfg["robot"]["gripper_open_m"]):
+            p.setJointMotorControl2(self.robot, j, p.POSITION_CONTROL, targetPosition=opening * full, force=5, **self.k)
+
+    def reset_pose(self, q, opening=0.5):
+        """Set joints instantly (for viewing/snapshots)."""
+        for j, v in zip(self.arm, q):
+            p.resetJointState(self.robot, j, v, **self.k)
+        for j, full in zip(self.grip, self.cfg["robot"]["gripper_open_m"]):
+            p.resetJointState(self.robot, j, opening * full, **self.k)
+        self.set_arm(q)
+        self.set_gripper(opening)
+
+    def step(self, n=1):
+        for _ in range(n):
+            p.stepSimulation(**self.k)
+
+    def joints(self, idx):
+        return [p.getJointState(self.robot, j, **self.k)[0] for j in idx]
+
+    def _view(self, name):
+        c = self.cfg["cameras"][name]
+        return c, p.computeViewMatrix(c["eye"], c["target"], c.get("up", [0, 0, 1]))
+
+    def camera(self, name):
+        """RGB (h, w, 3) uint8 from a SIM_ONLY viewpoint in VIEWS."""
+        import numpy as np
+        c, view = self._view(name)
+        w, h = c["size"]
+        proj = p.computeProjectionMatrixFOV(c["fov"], float(w) / h, 0.01, 3.0)
+        img = p.getCameraImage(w, h, view, proj, renderer=p.ER_TINY_RENDERER, lightDirection=[0.4, -0.3, 1.0],
+                               shadow=1, **self.k)[2]
+        return np.reshape(np.asarray(img, np.uint8), (h, w, 4))[:, :, :3]
+
+    # ------------------------------------------------------------ SIM-03 virtual JetArm camera
+    def jetarm_view(self):
+        """(view, proj, (w, h)) of the wrist camera: follows the camera link (SIM_ONLY offset and
+        intrinsics), looks along the link +Z, image up = -X of the link."""
+        import numpy as np
+        c = self.cfg["cameras"]["jetarm"]
+        link = [j for j in range(p.getNumJoints(self.robot, **self.k))
+                if p.getJointInfo(self.robot, j, **self.k)[12].decode() == c["link"]][0]
+        pos, orn = p.getLinkState(self.robot, link, computeForwardKinematics=True, **self.k)[4:6]
+        R = np.reshape(p.getMatrixFromQuaternion(orn), (3, 3))
+        eye = np.asarray(pos) + R.dot(c["offset_m"])
+        w, h = c["size"]
+        view = p.computeViewMatrix(eye.tolist(), (eye + R[:, 2]).tolist(), (-R[:, 0]).tolist())
+        return view, p.computeProjectionMatrixFOV(c["fov"], float(w) / h, c["near"], c["far"]), (w, h)
+
+    def jetarm_camera(self, lighting="normal"):
+        """RGB frame of the virtual wrist camera under a SIM_ONLY lighting preset (renderer
+        parameters, not lux)."""
+        import numpy as np
+        import cv2
+        view, proj, (w, h) = self.jetarm_view()
+        c = self.cfg["cameras"]["jetarm"]
+        light, ss = c["lighting"][lighting], c.get("supersample", 1)  # render ss x larger, area-average down
+        img = p.getCameraImage(w * ss, h * ss, view, proj, renderer=p.ER_TINY_RENDERER, lightDirection=light["direction"],
+                               lightAmbientCoeff=light["ambient"], lightDiffuseCoeff=light["diffuse"],
+                               lightSpecularCoeff=light.get("specular", 0.05), shadow=light.get("shadow", 0),
+                               flags=p.ER_NO_SEGMENTATION_MASK, **self.k)[2]  # no mask: never used
+        img = np.reshape(np.asarray(img, np.uint8), (h * ss, w * ss, 4))[:, :, :3]
+        return cv2.resize(img, (w, h), interpolation=cv2.INTER_AREA) if ss > 1 else img
+
+    def place(self, names, extra=()):
+        """Put the named objects on a grid around the recognition-area centre (closest cells first,
+        marker cell skipped), the rest on a staging strip off the map. extra: unknown test blocks
+        [(size, rgba)] without a class. Raises if they do not fit."""
+        import copy
+        for b in self._extra:
+            p.removeBody(b, **self.k)
+        self._extra = []
+        specs = [copy.deepcopy(self.objects[n]) for n in names]
+        specs += [{"name": "unknown_%d" % i, "size": s, "rgba": c} for i, (s, c) in enumerate(extra)]
+        rec, mk = self.areas["RECOGNITION"], self.areas["CALIBRATION_MARKER"]
+        pitch = max([s["size"] for s in specs] or [0]) + self.cfg["objects"]["gap"]
+        cells = []
+        for i in range(-3, 4):
+            for j in range(-3, 4):
+                xy = [rec["center"][0] + i * pitch, rec["center"][1] + j * pitch]
+                if (all(abs(xy[k] - rec["center"][k]) + pitch / 2 <= rec["size"][k] / 2 for k in (0, 1)) and
+                        any(abs(xy[k] - mk["center"][k]) >= pitch / 2 + mk["size"][k] / 2 for k in (0, 1))):
+                    cells.append((i * i + j * j, abs(i), xy))
+        cells.sort()
+        if len(specs) > len(cells):
+            raise ValueError("%d objects, only %d cells in the recognition area" % (len(specs), len(cells)))
+        for s, c in zip(specs, cells):
+            s["xy"], s["placement"] = [round(v, 4) for v in c[2]], "recognition_area"
+        y0 = model.map_rect(self.cfg)["size"][1] / 2 + 0.06
+        for i, o in enumerate(o for n, o in self.objects.items() if n not in names):
+            o["xy"], o["placement"] = [-0.15 + 0.05 * (i % 8), y0 + 0.05 * (i // 8)], "staging_off_map"
+        for s in specs:
+            if s["name"] in self.objects:
+                self.objects[s["name"]].update(xy=s["xy"], placement=s["placement"])
+            else:  # plain block, no class: must not be accepted as a known object
+                half = [s["size"] / 2] * 3
+                vis = p.createVisualShape(p.GEOM_BOX, halfExtents=half, rgbaColor=s["rgba"], **self.k)
+                col = p.createCollisionShape(p.GEOM_BOX, halfExtents=half, **self.k)
+                self._extra.append(self._body(vis, [s["xy"][0], s["xy"][1], s["size"] / 2 + 0.001], col, 0.03))
+        for o in self.objects.values():
+            p.resetBasePositionAndOrientation(o["body"], [o["xy"][0], o["xy"][1], o["size"] / 2 + 0.001], [0, 0, 0, 1],
+                                              **self.k)
+        return specs
+
+    def ground_truth(self):
+        """Evaluation only: name, class, item and xy of objects in the recognition area. Never an
+        input to recognition."""
+        out = []
+        for o in self.objects.values():
+            if o["placement"] == "recognition_area":
+                pos = p.getBasePositionAndOrientation(o["body"], **self.k)[0]
+                out.append({"name": o["name"], "class_id": o["class_id"], "item_id": o["item_id"],
+                            "xy": [pos[0], pos[1]]})
+        for i, b in enumerate(self._extra):
+            pos = p.getBasePositionAndOrientation(b, **self.k)[0]
+            out.append({"name": "unknown_%d" % i, "class_id": None, "item_id": None, "xy": [pos[0], pos[1]]})
+        return out
+
+    def show_view(self, name):
+        """Move the GUI camera to a named viewpoint (keys 1-4 in simulate_3d.py)."""
+        import math
+        c = self.cfg["cameras"][name]
+        dx, dy, dz = [e - t for e, t in zip(c["eye"], c["target"])]
+        dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+        yaw = math.degrees(math.atan2(dy, dx)) - 90
+        pitch = -math.degrees(math.asin(dz / dist)) if dist else -89
+        p.resetDebugVisualizerCamera(dist, yaw, max(pitch, -89.9), c["target"], **self.k)
+
+    def close(self):
+        if p.isConnected(self.cid):
+            p.disconnect(self.cid)
