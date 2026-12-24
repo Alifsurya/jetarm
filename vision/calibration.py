@@ -141,13 +141,42 @@ def _zone_problems(zones, hardware):
         probs.append("drop_zones class_ids must be exactly %s" % (ZONE_CLASSES,))
     if len(set(z.get("zone_id") for z in zones)) != 7:
         probs.append("drop_zones zone_id must be unique")
+    seen = []  # (zone_id, pose) of valid poses; identical targets are rejected (no distance guess)
     for z in zones:
         p = z.get("pose_xyz_m")
         if p is not None and (not isinstance(p, list) or len(p) != 3 or
                               not all(isinstance(v, (int, float)) and np.isfinite(v) for v in p)):
             probs.append("zone %s: pose_xyz_m must be [x, y, z]" % z.get("zone_id"))
+        elif p is not None:
+            for zid, q in seen:
+                if np.allclose(p, q, rtol=0, atol=1e-9):
+                    probs.append("zones %s and %s share pose_xyz_m %s" % (zid, z.get("zone_id"), p))
+            seen.append((z.get("zone_id"), p))
         if hardware and (p is None or z.get("verified") is not True):
             probs.append("zone %s: pose not measured/verified" % z.get("zone_id"))
+    return probs
+
+
+def _same_point(a, b):
+    """Same measurement if pixel or plane coordinates coincide (not independent)."""
+    return any(np.allclose(np.asarray(a[k], np.float64), np.asarray(b[k], np.float64), rtol=0, atol=1e-9)
+               for k in ("px", "xy_m"))
+
+
+def _validation_problems(cal_pts, val_pts):
+    """Validation points must not reuse fit points nor repeat; >= 2 distinct independent ones."""
+    probs, n = [], 0
+    for i, v in enumerate(val_pts):
+        j = next((j for j, c in enumerate(cal_pts) if _same_point(v, c)), None)
+        k = next((k for k in range(i) if _same_point(v, val_pts[k])), None)
+        if j is not None:
+            probs.append("validation point %d reuses calibration point %d" % (i, j))
+        elif k is not None:
+            probs.append("validation point %d duplicates validation point %d" % (i, k))
+        else:
+            n += 1
+    if n < 2:
+        probs.append("need >= 2 independent validation points")
     return probs
 
 
@@ -174,8 +203,7 @@ def validate(cfg):
         probs.append("unit must be m")
     if len(cfg.get("calibration_points") or []) < 4:
         probs.append("need >= 4 calibration points")
-    if len(cfg.get("validation_points") or []) < 2:
-        probs.append("need >= 2 independent validation points")
+    probs += _validation_problems(cfg.get("calibration_points") or [], cfg.get("validation_points") or [])
     if cfg.get("homography") is None:
         probs.append("homography not fitted")
     else:

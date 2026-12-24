@@ -112,6 +112,44 @@ class GateTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertTrue(any("tolerance" in p for p in probs))
 
+    def test_validation_points_independent(self):  # audit C
+        c = hw_fixture()
+        self.assertEqual(cal.validate(c), (True, []))  # independent points within tolerance
+        bad = copy.deepcopy(c)
+        bad["validation_points"] = copy.deepcopy(c["calibration_points"][:2])
+        ok, probs = cal.validate(bad)
+        self.assertFalse(ok)
+        self.assertIn("validation point 0 reuses calibration point 0", probs)
+        self.assertIn("validation point 1 reuses calibration point 1", probs)
+        self.assertIn("need >= 2 independent validation points", probs)
+        bad = copy.deepcopy(c)
+        bad["validation_points"] = [c["validation_points"][0], copy.deepcopy(c["validation_points"][0])]
+        ok, probs = cal.validate(bad)
+        self.assertFalse(ok)
+        self.assertIn("validation point 1 duplicates validation point 0", probs)
+        bad = copy.deepcopy(c)
+        bad["validation_points"][1]["xy_m"][1] += 0.01  # independent but 10 mm off
+        self.assertTrue(any("tolerance" in p for p in cal.validate(bad)[1]))
+        sim = cal.fit_config(SIM)
+        sim["validation_points"] = copy.deepcopy(sim["calibration_points"][:2])
+        self.assertFalse(cal.validate(sim)[0])  # simulation never live, independent or not
+        self.assertFalse(cal.validate(cal.fit_config(SIM))[0])
+
+    def test_zone_poses_distinct(self):  # audit D (no distance threshold: needs physical measurement)
+        c = hw_fixture()
+        z0, z1 = c["drop_zones"][0], c["drop_zones"][1]
+        z1["pose_xyz_m"] = list(z0["pose_xyz_m"])
+        self.assertNotEqual(z0["zone_id"], z1["zone_id"])
+        ok, probs = cal.validate(c)
+        self.assertFalse(ok)
+        self.assertIn("zones %s and %s share pose_xyz_m %s" % (z0["zone_id"], z1["zone_id"], z0["pose_xyz_m"]),
+                      probs)
+        for mutate in (lambda c: c["drop_zones"][1].update(zone_id=c["drop_zones"][0]["zone_id"]),
+                       lambda c: c["drop_zones"][1].update(class_id=c["drop_zones"][0]["class_id"])):
+            bad = hw_fixture()
+            mutate(bad)
+            self.assertFalse(cal.validate(bad)[0])
+
     def test_runtime_mismatch_blocks(self):
         c = hw_fixture()
         meta = {"workspace_id": "sim_ws", "map_id": "sim_map", "camera_pose_id": "sim_pose"}

@@ -106,6 +106,10 @@ class TkSmokeTest(unittest.TestCase):
             self.assertIn("controller: STOPPED", app.status.get())
             app.reset()
             self.assertEqual(app.s.ctl.state, "IDLE")
+            app.s.ctl.occupancy["DROP_COLOR_RED"] = "occupied"  # e.g. after a placement (audit B)
+            app.loop()
+            self.assertFalse(app.zone_vars["DROP_COLOR_RED"].get())  # indicator follows controller
+            self.assertIn("occupied", app.zone_boxes["DROP_COLOR_RED"].cget("text"))
             self.assertIsNotNone(app.photo)
             self.assertIn("simulated", app.counts.get())
             app.s.tick = lambda: (_ for _ in ()).throw(ValueError("frame size mismatch"))

@@ -134,11 +134,12 @@ class App(object):
                  font=("TkFixedFont", 9)).pack(fill="x")
         zf = ttk.LabelFrame(right, text="Drop zones (operator confirms empty)")
         zf.pack(fill="x", pady=2)
-        self.zone_vars = {}
+        self.zone_vars, self.zone_boxes = {}, {}
         for z in self.s.ctl.occupancy:
             v = tk.BooleanVar(value=False)
-            ttk.Checkbutton(zf, text=z, variable=v, command=lambda z=z, v=v: self.set_zone(z, v)).pack(anchor="w")
-            self.zone_vars[z] = v
+            b = ttk.Checkbutton(zf, text=z, variable=v, command=lambda z=z, v=v: self.set_zone(z, v))
+            b.pack(anchor="w")
+            self.zone_vars[z], self.zone_boxes[z] = v, b
         self.counts = tk.StringVar()
         tk.Label(right, textvariable=self.counts, justify="left", anchor="w",
                  font=("TkFixedFont", 9)).pack(fill="x")
@@ -191,6 +192,10 @@ class App(object):
             lines.append("  %-16s %s%s -> %s %s" % (o["class_id"], o["center_px"], "*" if o["stable"] else "",
                                                      o["pose_m"], o["reject"] or ""))
         self.status.set("\n".join(lines))
+        for z, st in c.occupancy.items():  # checkbox = controller occupancy (placement consumes "free")
+            if self.zone_vars[z].get() != (st == "free"):
+                self.zone_vars[z].set(st == "free")
+            self.zone_boxes[z].configure(text="%s [%s]" % (z, st))
         cnt = self.s.counters()
         self.counts.set("sorted         simulated  verified\n" + "\n".join(
             "%-16s %6d %9d" % (k, v["simulated"], v["verified"]) for k, v in cnt.items()))

@@ -8,6 +8,7 @@ Live mode needs a verified adapter + a hardware calibration that passes require_
 no such adapter exists yet, so live is refused.
 """
 import json
+import threading
 import time
 import uuid
 
@@ -43,22 +44,26 @@ class SortingController(object):
         self.occupancy = {z["zone_id"]: "unknown" for z in calibration.get("drop_zones") or []}
         self.counts = {"simulated_ok": 0, "verified_ok": 0, "rejected": 0, "faults": 0}
         self.events = []
+        self._pending = None    # (thread, box, trial_id) of a timed-out adapter call still running
         self._log = open(log_path, "a", encoding="utf-8") if log_path else None
 
     # ------------------------------------------------------------ operator commands
     def start(self):
-        if self.state not in ("IDLE", "STOPPED"):
-            return self._event("start_refused", state=self.state, reason=self.reason)
+        if self.state not in ("IDLE", "STOPPED") or self.busy():
+            return self._event("start_refused", state=self.state, reason=self.reason, busy=self.busy())
         self._set("OBSERVE")
         return True
 
     def stop(self, reason="operator_stop"):
-        self.adapter.stop()
-        self._set("STOPPED", reason)
+        """Request adapter stop. A FAULT stays latched (with its reason) until reset()."""
+        self._request_stop(reason)
+        if self.state != "FAULT":
+            self._set("STOPPED", reason)
 
     def reset(self):
-        """Explicit recovery: clears fault and processed-object memory; back to IDLE."""
-        if self.state not in ("FAULT", "STOPPED"):
+        """Explicit recovery: clears fault and processed-object memory; back to IDLE.
+        Refused while a timed-out adapter call is still running."""
+        if self.state not in ("FAULT", "STOPPED") or self.busy():
             return False
         self.done, self.skipped, self.prev_track = [], [], None
         self._set("IDLE")
@@ -117,7 +122,7 @@ class SortingController(object):
         self.trial += 1
         self._set("EXECUTE")
         t0 = self.clock()
-        res = self.adapter.pick_place(plan)
+        res = self._call_adapter(plan)
         dur = self.clock() - t0
         status = res.get("status")
         if dur > self.timeout_s:
@@ -133,6 +138,8 @@ class SortingController(object):
                   "calibration_id": plan["calibration_id"], "error_stage": None}
         self.done.append((det["class_id"], det["center_px"]))
         self.min_frame = frame_id
+        # an empty-zone confirmation covers one placement; an uncertain result leaves it unknown
+        self._zone_after(plan["zone_id"], "occupied" if status == "ok" else "unknown")
         self._set("RECORD")
         if status != "ok":
             result["error_stage"] = "execute"
@@ -150,10 +157,52 @@ class SortingController(object):
                                            (p[1] - d["center_px"][1]) ** 2) ** 0.5 <= self.repick_px
                    for c, p in self.done + [s[:2] for s in self.skipped])
 
+    def _call_adapter(self, plan):
+        """pick_place() in a worker thread, waited for at most timeout_s. If it is still running,
+        the cycle is a timeout and the call stays pending: busy() blocks start/reset until it ends."""
+        box = {}
+
+        def run():
+            try:
+                box["res"] = self.adapter.pick_place(plan)
+            except Exception as e:  # adapter error -> fault, never a retry
+                box["res"] = {"status": "error", "verified": False, "detail": repr(e)}
+        t = threading.Thread(target=run, name="adapter_pick_place")
+        t.daemon = True
+        t.start()
+        t.join(self.timeout_s)
+        if t.is_alive():
+            self._pending = (t, box, self.trial)
+            return {"status": "timeout", "verified": False, "detail": "adapter call still running"}
+        return box["res"]
+
+    def busy(self):
+        """True while a timed-out adapter call has not returned; its late result is only logged."""
+        if self._pending is None:
+            return False
+        t, box, trial = self._pending
+        if t.is_alive():
+            return True
+        res = box.get("res") or {}
+        self._pending = None
+        self._event("late_result", trial_id=trial, adapter_status=res.get("status"),
+                    detail=res.get("detail"), ignored=True)  # no count, fault kept, no retry
+        return False
+
+    def _request_stop(self, reason):
+        self.adapter.stop()
+        # evidence of a stop *request* only; a physical stop needs a verified driver + device test
+        self._event("stop_requested", reason=reason, state=self.state, fault=self.reason,
+                    simulation=bool(getattr(self.adapter, "simulation", False)), physical_stop_verified=False)
+
+    def _zone_after(self, zone_id, status):
+        self.occupancy[zone_id] = status
+        self._event("zone", zone_id=zone_id, status=status, source="controller")
+
     def _fault(self, reason):
         self.counts["faults"] += 1
-        self.adapter.stop()
         self._set("FAULT", reason)
+        self._request_stop(reason)
 
     def _set(self, state, reason=None):
         self.state, self.reason = state, reason

@@ -16,13 +16,29 @@ no automatic retry. Results (SortResult fields: run_id, trial_id, class/item, zo
 adapter_status, verified, simulation, duration, calibration_id, error_stage) go to the JSONL log.
 Simulated success is counted as `simulated_ok`, never as `verified_ok`.
 
+Fault latch (FR-13/14): Stop during FAULT still requests adapter stop but keeps FAULT and its
+reason; Start is refused until Reset (Reset -> IDLE; a separate Start is needed). Stop without a
+fault -> STOPPED, Start resumes.
+
+Zone occupancy: an operator `free` confirmation covers one placement. After a successful
+(simulated) place the zone becomes `occupied`; after a failed/timeout/error result `unknown`.
+The operator must confirm empty again (GUI checkbox follows the controller and shows the status).
+Stop/Start/Reset never clear zones. So `sort_dry_run.py --free-zones all` sorts at most one
+object per zone.
+
+Timeout: `pick_place()` runs in a worker thread waited for `timeout_s`. If it is still running:
+FAULT `adapter_timeout`, stop requested, `busy()` blocks Start/Reset until the call returns; the
+late result is logged as `late_result` (ignored: no count, fault kept, no retry). `stop_requested`
+events carry `simulation` and `physical_stop_verified: false`: the mock proves only the software
+path, not a physical stop. While waiting the caller (GUI loop) is blocked up to `timeout_s`.
+
 ## Live
 `SortingController(mode="live")` is refused unless the adapter is a verified hardware adapter
 (`verified=True`, `simulation=False`) and the calibration passes `require_hardware()` for the
 running frame/workspace. No such adapter exists (Step 09 BLOCKED). A simulation calibration can
 never pass. Dry-run on `config/calibration_sim.json` plans synthetic coordinates only; they are
-not JetArm coordinates. Timeouts are detected after the adapter returns; a real adapter must
-enforce its own timeout/stop (software Stop is not an emergency stop).
+not JetArm coordinates. The controller stops waiting at the timeout, but a real adapter must
+enforce its own driver timeout/stop (software Stop is not an emergency stop).
 
 ## Command
 ```

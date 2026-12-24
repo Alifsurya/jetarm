@@ -15,11 +15,14 @@
    (writes K, D, rms; clears any old homography).
 2. Fix the observation pose. Put >= 4 non-collinear points on the plane the grasp uses (e.g. block
    top face; record `plane.description` and measured `plane.z_m`), measure their robot-frame x, y (m)
-   and their pixels -> `calibration_points`. Measure >= 2 other points -> `validation_points`.
+   and their pixels -> `calibration_points`. Measure >= 2 other points -> `validation_points`
+   (rejected if a point reuses a calibration point's px or xy_m, or repeats another validation point).
 3. `python calibrate_workspace.py fit --config C` -> homography + residuals (mm).
 4. Fill `tolerance_mm` (owner-approved, from gripper/object size), `recognition_polygon_m`,
    `keepout_polygons_m`, `boundary_margin_m`, the 7 `drop_zones` (measured `pose_xyz_m`, confirmed
    printed label — red/green prints are swapped on the official map, K3 — `verified: true`), ids.
+   Two zones with an identical `pose_xyz_m` are rejected (both ids reported); a minimum safe distance
+   between zones needs physical measurement and is not set.
 5. `python calibrate_workspace.py check --config C --workspace config/workspace_<id>.json`
    -> `live_ready` + problems (exit 1 unless ready).
 6. `python calibrate_workspace.py map --config C --px U V --class-id food_waste` -> target.
