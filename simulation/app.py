@@ -25,9 +25,6 @@ import cv2
 from sorting_gui import CLASSES, ppm  # reused from the physical GUI (Step 11), which stays unchanged
 from simulation import camera_vision as cvn
 
-VIEWS_3D = ("perspective", "top_down", "front", "side")
-
-
 class SimWorker(object):
     """Simulator + vision + controller in one thread; thread-safe command/snapshot interface."""
 
@@ -37,7 +34,8 @@ class SimWorker(object):
         self.cmds, self.lock = cmds or queue.Queue(), threading.Lock()
         self.log = collections.deque(maxlen=1000)
         self.snap, self.seq = {}, 0
-        self.light, self.view, self.speed = "normal", "perspective", 1.0
+        self.light, self.speed, self.orbit, self.size3d = "normal", 1.0, None, (800, 500)
+        self.pending, self._dirty = [], True  # commands deferred during motion; 3D view needs a render
         self.alive, self.ready, self.error = True, threading.Event(), None
         self.halt = halt or threading.Event()  # set by Stop from the GUI; checked every physics step
         self.duration, self.ev_seen, self.ev0 = 0.0, 0, 0
@@ -87,6 +85,7 @@ class SimWorker(object):
             self.ss = SortingSim(self.sim, realtime=True)
             ad = self.ss.adapter
             ad.speed, ad.on_step, ad.halt = self.speed, self._on_step, self.halt
+            self.orbit = self.sim.orbit_preset("perspective")
             names, extra = cvn.scenes(self.sim)[self.scene]
             self.sim.place(names, extra)
             self.sim.step(120)
@@ -119,19 +118,46 @@ class SimWorker(object):
             self.error = repr(e)
             self._say("ERROR: %r" % (e,))
             self.ready.set()
-            self._publish()
+            if self.ctl is not None:
+                self._publish()
+            elif self.sink:  # failed during start-up: no scene to render, send the log + error only
+                self.sink(self.seq + 1, {}, self.log)
         finally:
             if self.ss is not None:
                 self.sim.close()
 
+    def _view_cmd(self, cmd, arg):
+        """3D-view/speed commands (safe during motion). Returns False for other commands."""
+        o = self.orbit
+        if cmd == "view":
+            self.orbit = self.sim.orbit_preset(arg)
+        elif cmd == "orbit":  # (dyaw, dpitch) degrees from a mouse drag
+            o["yaw"] += arg[0]
+            o["pitch"] = min(max(o["pitch"] + arg[1], -89.0), -3.0)
+        elif cmd == "zoom":
+            o["dist"] = min(max(o["dist"] * arg, 0.2), 2.0)
+        elif cmd == "size3d":
+            self.size3d = (min(max(int(arg[0]), 320), 1280), min(max(int(arg[1]), 200), 800))
+        elif cmd == "speed":
+            self.speed = self.ss.adapter.speed = float(arg)
+        else:
+            return False
+        self._dirty = True
+        return True
+
     def _commands(self):
         n = 0
         while True:
-            try:
-                cmd, arg = self.cmds.get_nowait()
-            except queue.Empty:
-                break
+            if self.pending:
+                cmd, arg = self.pending.pop(0)
+            else:
+                try:
+                    cmd, arg = self.cmds.get_nowait()
+                except queue.Empty:
+                    break
             n += 1
+            if self._view_cmd(cmd, arg):
+                continue
             ctl, ad = self.ctl, self.ss.adapter
             if cmd == "quit":
                 self.alive = False
@@ -176,11 +202,6 @@ class SimWorker(object):
                 self.light = arg
                 self.ss.vis.stab.reset()
                 self._say("Lighting: %s (virtual preset, not lux)" % arg)
-            elif cmd == "view":
-                self.view = arg
-                self._last3d = 0.0
-            elif cmd == "speed":
-                self.speed = ad.speed = float(arg)
         if n:
             self._publish()
 
@@ -199,17 +220,26 @@ class SimWorker(object):
         self._say("Home: %s%s" % (res["detail"], ", dropped object moved to the bin" if res["dropped"] else ""))
 
     def _on_step(self):
-        """Adapter hook (worker or the controller's adapter thread, never both at once)."""
-        if time.monotonic() - self._last3d > 0.12:
+        """Adapter hook (worker or the controller's adapter thread, never both at once: the worker
+        waits in the controller step). Applies orbit/zoom/speed now, defers the other commands."""
+        while True:
+            try:
+                cmd, arg = self.cmds.get_nowait()
+            except queue.Empty:
+                break
+            if not self._view_cmd(cmd, arg):
+                self.pending.append((cmd, arg))
+        if time.monotonic() - self._last3d > 0.1:
             self._publish()
 
     def _publish(self, cam=None):
         now = time.monotonic()
         img3d = None
-        if now - self._last3d > 0.12:
-            img3d = cv2.cvtColor(self.sim.camera(self.view, size=(480, 360)), cv2.COLOR_RGB2BGR)
-            self._last3d = now
         ad, ctl = self.ss.adapter, self.ctl
+        live = self._dirty or ad.current is not None or ctl.state == "OBSERVE"
+        if (live and now - self._last3d > 0.1) or now - self._last3d > 2.0:  # presentation camera only
+            img3d = self.sim.render(self.orbit, self.size3d)
+            self._last3d, self._dirty = time.monotonic(), False  # after the render: physics gets >= 0.1 s
         cur = ad.current
         results = [e for e in ctl.events[self.ev0:] if e["event"] == "result"]
         stats = {k: {"ok": 0, "failed": 0} for k in CLASSES}
@@ -295,8 +325,12 @@ class SimProcess(object):
                 break
             self.snap.update(upd)
             self.log += lines
-        if not self.proc.is_alive() and self.snap.get("status") is not None:
-            self.snap["status"] = dict(self.snap["status"], error=self.snap["status"].get("error") or "simulator process ended")
+        if not self.proc.is_alive() and not getattr(self, "_ended", False):
+            self._ended = True
+            self.log.append("%s  ERROR: simulator process ended (see the terminal; start it from the repo folder: python simulate_3d.py --app)"
+                            % time.strftime("%H:%M:%S"))
+            if self.snap.get("status") is not None:
+                self.snap["status"] = dict(self.snap["status"], error=self.snap["status"].get("error") or "simulator process ended")
         return self.seq, dict(self.snap)
 
     def drain_log(self):
@@ -311,98 +345,183 @@ class SimProcess(object):
             self.proc.terminate()
 
 
+# SIM-05B dashboard palette (dark industrial, JetArm green accent)
+BG, PANEL, PANEL2, BORDER = "#0f1216", "#171b21", "#1f242c", "#2a313b"
+TEXT, MUTED, GREEN, GREEN_D, RED, AMBER = "#e6e9ee", "#8b95a5", "#5fd35a", "#3d9e3a", "#e5484d", "#f5a524"
+STATE_COLOR = {"IDLE": MUTED, "STOPPED": AMBER, "FAULT": RED}
+VIEW_LABELS = (("perspective", "Perspective"), ("top_down", "Top"), ("front", "Front"), ("side", "Side"))
+
+
 class App(object):
+    """Operator dashboard: 3D workcell (main panel), OpenCV camera, status, statistics, controls, log."""
+
     def __init__(self, root, worker, period_ms=100):
         import tkinter as tk
         from tkinter import ttk
         self.tk, self.root, self.w, self.period = tk, root, worker, period_ms
-        root.title("JetArm 3D Simulator - SIMULATION ONLY")
-        root.configure(bg="#1f2430")
+        self.font = lambda size=10, weight="normal": ("Segoe UI", size, weight)
+        root.title("JetArm Sorting Simulator - SIMULATION ONLY")
+        root.configure(bg=BG)
+        root.minsize(1024, 680)
         st = ttk.Style(root)
         st.theme_use("clam")
-        st.configure(".", background="#1f2430", foreground="#e6e6e6", fieldbackground="#2b3140")
-        st.configure("TLabelframe", background="#1f2430", bordercolor="#3a4152")
-        st.configure("TLabelframe.Label", background="#1f2430", foreground="#9ecbff")
-        st.configure("TButton", padding=(10, 4), background="#2f6fde", foreground="white")
-        st.map("TButton", background=[("active", "#4a86f0")])
-        st.configure("Stop.TButton", background="#d93a3a")
-        st.map("Stop.TButton", background=[("active", "#f05252")])
-        st.map("TCombobox", fieldbackground=[("readonly", "#2b3140")], foreground=[("readonly", "#e6e6e6")],
-               selectbackground=[("readonly", "#2b3140")], selectforeground=[("readonly", "#e6e6e6")])
-        st.configure("Treeview", background="#2b3140", fieldbackground="#2b3140", foreground="#e6e6e6", rowheight=20)
-        root.columnconfigure(0, weight=1)
-        root.columnconfigure(1, weight=1)
+        st.configure("TCombobox", fieldbackground=PANEL2, background=PANEL2, foreground=TEXT, arrowcolor=TEXT,
+                     bordercolor=BORDER, lightcolor=PANEL2, darkcolor=PANEL2, padding=4)
+        st.map("TCombobox", fieldbackground=[("readonly", PANEL2)], foreground=[("readonly", TEXT)],
+               selectbackground=[("readonly", PANEL2)], selectforeground=[("readonly", TEXT)])
+        root.option_add("*TCombobox*Listbox.background", PANEL2)
+        root.option_add("*TCombobox*Listbox.foreground", TEXT)
+        root.option_add("*TCombobox*Listbox.selectBackground", GREEN_D)
+        st.configure("Horizontal.TScale", background=PANEL, troughcolor=PANEL2, bordercolor=BORDER,
+                     lightcolor=GREEN, darkcolor=GREEN_D)
+        root.columnconfigure(0, weight=5)
+        root.columnconfigure(1, weight=4, minsize=480)
         root.rowconfigure(1, weight=1)
-        tk.Label(root, text="SIMULATION MODE  -  PyBullet virtual JetArm, no hardware connection, results are not "
-                            "physical evidence", bg="#ffb300", fg="black", font=("Segoe UI", 11, "bold"),
-                 pady=4).grid(row=0, column=0, columnspan=2, sticky="ew")
-        f3d = ttk.LabelFrame(root, text="3D view (APPROXIMATE_MODEL, official map layout)")
-        fcam = ttk.LabelFrame(root, text="Virtual JetArm camera + OpenCV (LAB / ORB+NCC)")
-        f3d.grid(row=1, column=0, sticky="nsew", padx=6, pady=4)
-        fcam.grid(row=1, column=1, sticky="nsew", padx=6, pady=4)
-        self.img3d, self.imgcam = tk.Label(f3d, bg="#11141b"), tk.Label(fcam, bg="#11141b")
+
+        # header: product, SIMULATION identity, controller state
+        hdr = tk.Frame(root, bg=PANEL, highlightthickness=0)
+        hdr.grid(row=0, column=0, columnspan=2, sticky="ew")
+        tk.Label(hdr, text="JETARM", bg=PANEL, fg=GREEN, font=self.font(15, "bold")).pack(side="left", padx=(16, 4), pady=8)
+        tk.Label(hdr, text="Sorting Simulator", bg=PANEL, fg=TEXT, font=self.font(13)).pack(side="left")
+        tk.Label(hdr, text=" SIMULATION ", bg=AMBER, fg="#111", font=self.font(10, "bold")).pack(side="left", padx=(18, 8))
+        self.pill = tk.Label(hdr, text="  STARTING  ", bg=PANEL2, fg=MUTED, font=self.font(10, "bold"))
+        self.pill.pack(side="right", padx=16)
+        self.count = {}
+        for text, col in (("Rejected", AMBER), ("Failed", RED), ("Success", GREEN)):  # packed right to left
+            self.count[text] = tk.Label(hdr, text="0", bg=PANEL, fg=col, font=self.font(15, "bold"))
+            self.count[text].pack(side="right")
+            tk.Label(hdr, text=text, bg=PANEL, fg=MUTED, font=self.font(9)).pack(side="right", padx=(18, 6))
+        tk.Label(hdr, text="APPROXIMATE_MODEL  \u00b7  no hardware connected  \u00b7  results are not physical evidence",
+                 bg=PANEL, fg=MUTED, font=self.font(9), anchor="w").pack(side="left", fill="x", expand=True)
+
+        # main: 3D workcell
+        c3d, body3d = self._card(root, "3D Workcell")
+        c3d.grid(row=1, column=0, sticky="nsew", padx=(12, 6), pady=(10, 6))
+        seg = tk.Frame(c3d.head, bg=PANEL)
+        seg.pack(side="right")
+        self.view_btn = {}
+        for key, text in VIEW_LABELS:
+            b = tk.Label(seg, text=text, bg=PANEL2, fg=MUTED, font=self.font(9), padx=10, pady=3, cursor="hand2")
+            b.pack(side="left", padx=1)
+            b.bind("<Button-1>", lambda e, k=key: self.set_view(k))
+            self.view_btn[key] = b
+        tk.Label(c3d.head, text="drag: orbit  \u00b7  wheel: zoom", bg=PANEL, fg=MUTED, font=self.font(8),
+                 anchor="w").pack(side="left", padx=10, fill="x", expand=True)
+        self.img3d = tk.Label(body3d, bg="#121519", cursor="fleur")
         self.img3d.pack(fill="both", expand=True)
+        self.img3d.bind("<ButtonPress-1>", self._drag_start)
+        self.img3d.bind("<B1-Motion>", self._drag)
+        self.img3d.bind("<MouseWheel>", lambda e: self._zoom(0.9 if e.delta > 0 else 1.1))
+        self.img3d.bind("<Button-4>", lambda e: self._zoom(0.9))  # X11 wheel
+        self.img3d.bind("<Button-5>", lambda e: self._zoom(1.1))
+        self.img3d.bind("<Configure>", self._resized)
+
+        # right column: camera, status, statistics
+        right = tk.Frame(root, bg=BG)
+        right.grid(row=1, column=1, sticky="nsew", padx=(6, 12), pady=(10, 6))
+        right.columnconfigure(0, weight=1)
+        right.rowconfigure(0, weight=1)
+        ccam, bodycam = self._card(right, "OpenCV  \u00b7  Virtual Wrist Camera", "LAB + contour  \u00b7  ORB + NCC")
+        ccam.grid(row=0, column=0, sticky="nsew")
+        self.imgcam = tk.Label(bodycam, bg="#121519")
         self.imgcam.pack(fill="both", expand=True)
-        self.view = tk.StringVar(value="perspective")
-        vb = ttk.Frame(f3d)
-        vb.pack(fill="x")
-        for v in VIEWS_3D:
-            ttk.Radiobutton(vb, text=v.replace("_", "-"), value=v, variable=self.view,
-                            command=lambda: self.w.send("view", self.view.get())).pack(side="left", padx=4)
-        bar = ttk.Frame(root)
-        bar.grid(row=2, column=0, columnspan=2, sticky="ew", padx=6)
+        cst, bst = self._card(right, "Robot Status")
+        cst.grid(row=1, column=0, sticky="ew", pady=(10, 0))
+        bst.columnconfigure(1, weight=1)
+        bst.columnconfigure(3, weight=1)
+        self.fields = {}
+        for n, key in enumerate(("Controller", "Robot", "Object", "Destination", "Pick (vision)", "Sorting time",
+                                 "Camera", "Joints")):  # two key/value pairs per row
+            r, c = n // 2, (n % 2) * 2
+            tk.Label(bst, text=key, bg=PANEL, fg=MUTED, font=self.font(9), anchor="w").grid(
+                row=r, column=c, sticky="w", padx=(0 if c == 0 else 12, 8))
+            self.fields[key] = tk.Label(bst, text="-", bg=PANEL, fg=TEXT, font=self.font(9), anchor="w")
+            self.fields[key].grid(row=r, column=c + 1, sticky="w")
+
+        # control bar
+        bar = tk.Frame(root, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
+        bar.grid(row=2, column=0, columnspan=2, sticky="ew", padx=12, pady=(4, 6))
         self.buttons = {}
-        for text, cmd, style in (("Start", lambda: self.w.send("start"), "TButton"), ("Stop", self.w.stop, "Stop.TButton"),
-                                 ("Reset", lambda: self.w.send("reset"), "TButton"),
-                                 ("Home", lambda: self.w.send("home"), "TButton")):
-            b = ttk.Button(bar, text=text, command=cmd, style=style)
-            b.pack(side="left", padx=3, pady=4)
-            self.buttons[text] = b
-        ttk.Label(bar, text="   Object:").pack(side="left")
+        for text, icon, cmd, bg, fg in (("Start", "\u25b6", lambda: self.w.send("start"), GREEN, "#0b1a0b"),
+                                        ("Stop", "\u25a0", self.w.stop, RED, "white"),
+                                        ("Reset", "\u21ba", lambda: self.w.send("reset"), PANEL2, TEXT),
+                                        ("Home", "\u2302", lambda: self.w.send("home"), PANEL2, TEXT)):
+            self.buttons[text] = self._button(bar, "%s  %s" % (icon, text), cmd, bg, fg)
+            self.buttons[text].pack(side="left", padx=(10 if text == "Start" else 4, 0), pady=8)
+        tk.Frame(bar, bg=BORDER, width=1).pack(side="left", fill="y", padx=10, pady=8)
+        tk.Label(bar, text="Object", bg=PANEL, fg=MUTED, font=self.font(9)).pack(side="left")
         self.obj = tk.StringVar(value="unknown block")
-        names = self._object_names()
-        self.objbox = ttk.Combobox(bar, textvariable=self.obj, values=names + ["unknown block"], width=20,
-                                   state="readonly")
-        self.objbox.pack(side="left")
-        ttk.Button(bar, text="Add", command=self.add).pack(side="left", padx=3)
-        ttk.Label(bar, text="   Lighting:").pack(side="left")
+        self.objbox = ttk.Combobox(bar, textvariable=self.obj, values=self._object_names() + ["unknown block"],
+                                   width=14, state="readonly", font=self.font(9))
+        self.objbox.pack(side="left", padx=6)
+        self.buttons["Add"] = self._button(bar, "+  Add", self.add, PANEL2, TEXT)
+        self.buttons["Add"].pack(side="left")
+        tk.Frame(bar, bg=BORDER, width=1).pack(side="left", fill="y", padx=10, pady=8)
+        tk.Label(bar, text="Lighting", bg=PANEL, fg=MUTED, font=self.font(9)).pack(side="left")
         self.light = tk.StringVar(value="normal")
-        lb = ttk.Combobox(bar, textvariable=self.light, values=list(cvn.LIGHTINGS), width=8, state="readonly")
-        lb.pack(side="left")
+        lb = ttk.Combobox(bar, textvariable=self.light, values=list(cvn.LIGHTINGS), width=8, state="readonly",
+                          font=self.font(9))
+        lb.pack(side="left", padx=6)
         lb.bind("<<ComboboxSelected>>", lambda e: self.w.send("light", self.light.get()))
-        ttk.Label(bar, text="   Speed:").pack(side="left")
+        tk.Label(bar, text="Speed", bg=PANEL, fg=MUTED, font=self.font(9)).pack(side="left", padx=(10, 0))
         self.speed = tk.DoubleVar(value=1.0)
-        ttk.Scale(bar, from_=0.25, to=4.0, variable=self.speed, length=140,
-                  command=lambda v: self.w.send("speed", round(float(v), 2))).pack(side="left")
-        self.speed_lbl = ttk.Label(bar, text="1.00x", width=6)
+        ttk.Scale(bar, from_=0.25, to=4.0, variable=self.speed, length=100, style="Horizontal.TScale",
+                  command=lambda v: self.w.send("speed", round(float(v), 2))).pack(side="left", padx=6)
+        self.speed_lbl = tk.Label(bar, text="1.00x", bg=PANEL, fg=TEXT, font=self.font(9, "bold"), width=5)
         self.speed_lbl.pack(side="left")
-        low = ttk.Frame(root)
-        low.grid(row=3, column=0, columnspan=2, sticky="nsew", padx=6, pady=4)
-        low.columnconfigure(2, weight=1)
-        fs = ttk.LabelFrame(low, text="Status")
-        fs.grid(row=0, column=0, sticky="nsew", padx=(0, 4))
-        self.status = tk.StringVar()
-        tk.Label(fs, textvariable=self.status, justify="left", anchor="nw", bg="#1f2430", fg="#e6e6e6",
-                 font=("Consolas", 9), width=48).pack(fill="both", expand=True)
-        fst = ttk.LabelFrame(low, text="Sorted per class (controller results)")
-        fst.grid(row=0, column=1, sticky="nsew", padx=4)
-        self.tree = ttk.Treeview(fst, columns=("ok", "failed"), height=7)
-        self.tree.heading("#0", text="class")
-        self.tree.heading("ok", text="ok")
-        self.tree.heading("failed", text="failed")
-        self.tree.column("#0", width=140)
-        for c in ("ok", "failed"):
-            self.tree.column(c, width=55, anchor="center")
-        for k in CLASSES:
-            self.tree.insert("", "end", iid=k, text=k, values=(0, 0))
-        self.tree.pack(fill="both", expand=True)
-        fl = ttk.LabelFrame(low, text="Activity log")
-        fl.grid(row=0, column=2, sticky="nsew", padx=(4, 0))
-        self.log = tk.Text(fl, height=10, bg="#11141b", fg="#cfd8dc", font=("Consolas", 8), relief="flat")
+
+        # bottom: activity log + per-class statistics (3 colours | 4 waste categories)
+        bottom = tk.Frame(root, bg=BG)
+        bottom.grid(row=3, column=0, columnspan=2, sticky="ew", padx=12, pady=(0, 12))
+        bottom.columnconfigure(0, weight=1)
+        clog, blog = self._card(bottom, "Activity Log")
+        clog.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
+        self.log = tk.Text(blog, height=5, width=40, bg="#121519", fg="#c9d1d9", font=("Consolas", 9), relief="flat",
+                           insertbackground=TEXT, highlightthickness=0, padx=8, pady=4)
         self.log.pack(fill="both", expand=True)
+        for tag, col in (("ok", GREEN), ("bad", RED), ("warn", AMBER)):
+            self.log.tag_configure(tag, foreground=col)
+        cstat, bstat = self._card(bottom, "Sorted per Class", "ok / fail")
+        cstat.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
+        zone_rgb = {z["class_id"]: z["rgba"] for z in self.w.cfg["map"]["zones"]}
+        self.stat_rows = {}
+        for n, k in enumerate(CLASSES):
+            col = 0 if k.startswith("color_") else 4  # colours left, waste categories right
+            r = n if col == 0 else n - 3
+            rgb = zone_rgb.get(k, [0.5, 0.5, 0.5])
+            tk.Label(bstat, bg="#%02x%02x%02x" % tuple(int(255 * c) for c in rgb[:3]), width=2,
+                     font=self.font(6)).grid(row=r, column=col, padx=(0 if col == 0 else 18, 6), pady=1)
+            tk.Label(bstat, text=k.replace("_", " "), bg=PANEL, fg=TEXT, font=self.font(9), anchor="w").grid(
+                row=r, column=col + 1, sticky="w")
+            ok = tk.Label(bstat, text="0", bg=PANEL, fg=GREEN, font=self.font(9, "bold"), width=3)
+            bad = tk.Label(bstat, text="0", bg=PANEL, fg=MUTED, font=self.font(9, "bold"), width=3)
+            ok.grid(row=r, column=col + 2)
+            bad.grid(row=r, column=col + 3)
+            self.stat_rows[k] = (ok, bad)
+
         root.protocol("WM_DELETE_WINDOW", self.close)
-        self.photos, self.seq = {}, -1
+        self.photos, self.seq, self.drag, self.pending_orbit, self.pending_zoom = {}, -1, None, [0.0, 0.0], 1.0
+        self._size_job, self.view = None, "perspective"
+        self.set_view("perspective", send=False)
         root.after(self.period, self.loop)
+
+    # ------------------------------------------------------------ widgets
+    def _card(self, parent, title, hint=None):
+        tk = self.tk
+        card = tk.Frame(parent, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
+        card.head = tk.Frame(card, bg=PANEL)
+        card.head.pack(fill="x", padx=12, pady=(8, 4))
+        tk.Label(card.head, text=title, bg=PANEL, fg=TEXT, font=self.font(10, "bold")).pack(side="left")
+        if hint:
+            tk.Label(card.head, text=hint, bg=PANEL, fg=MUTED, font=self.font(8)).pack(side="left", padx=10)
+        body = tk.Frame(card, bg=PANEL)
+        body.pack(fill="both", expand=True, padx=12, pady=(0, 10))
+        return card, body
+
+    def _button(self, parent, text, cmd, bg, fg):
+        return self.tk.Button(parent, text=text, command=cmd, bg=bg, fg=fg, activebackground=GREEN_D,
+                              activeforeground="white", relief="flat", bd=0, padx=11, pady=5,
+                              font=self.font(10, "bold"), cursor="hand2")
 
     def _object_names(self):
         import json
@@ -411,19 +530,51 @@ class App(object):
             cards = [c["item_id"] for c in json.load(f)["classes"]]
         return [c["class_id"] for c in self.w.cfg["objects"]["colors"]] + cards
 
+    # ------------------------------------------------------------ actions
     def add(self):
         name = self.obj.get()
         self.w.send("add", None if name == "unknown block" else name)
+
+    def set_view(self, key, send=True):
+        self.view = key
+        for k, b in self.view_btn.items():
+            b.configure(bg=GREEN_D if k == key else PANEL2, fg="white" if k == key else MUTED)
+        if send:
+            self.w.send("view", key)
+
+    def _drag_start(self, e):
+        self.drag = (e.x, e.y)
+
+    def _drag(self, e):
+        if self.drag:
+            self.pending_orbit[0] -= (e.x - self.drag[0]) * 0.4
+            self.pending_orbit[1] -= (e.y - self.drag[1]) * 0.3
+            self.drag = (e.x, e.y)
+
+    def _zoom(self, f):
+        self.pending_zoom *= f
+
+    def _resized(self, e):
+        if self._size_job:
+            self.root.after_cancel(self._size_job)
+        self._size_job = self.root.after(300, lambda: self.w.send("size3d", (e.width - 4, e.height - 4)))
 
     def _show(self, label, key, img):
         """Fit the image into the panel (keeps aspect; follows window resizing)."""
         h, w = img.shape[:2]
         s = min(max(label.winfo_width() - 4, 160) / float(w), max(label.winfo_height() - 4, 120) / float(h))
-        img = cv2.resize(img, (int(w * s), int(h * s)), interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR)
+        if abs(s - 1) > 0.01:
+            img = cv2.resize(img, (int(w * s), int(h * s)), interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR)
         self.photos[key] = self.tk.PhotoImage(data=ppm(img, max_w=img.shape[1]), format="PPM")
         label.configure(image=self.photos[key])
 
     def loop(self):
+        if self.pending_orbit != [0.0, 0.0]:  # coalesced mouse input: one command per GUI tick
+            self.w.send("orbit", tuple(self.pending_orbit))
+            self.pending_orbit = [0.0, 0.0]
+        if self.pending_zoom != 1.0:
+            self.w.send("zoom", self.pending_zoom)
+            self.pending_zoom = 1.0
         seq, snap = self.w.snapshot()
         if seq != self.seq and snap:
             self.seq = seq
@@ -431,23 +582,38 @@ class App(object):
                 self._show(self.img3d, "3d", snap["view3d"])
             if "cam" in snap:
                 self._show(self.imgcam, "cam", snap["cam"])
-            s = snap["status"]
-            self.status.set("\n".join((
-                "mode        SIMULATION (dry_run, sim adapter)",
-                "controller  %s" % s["controller"], "robot       %s" % s["robot"],
-                "object      %s" % s["object"], "destination %s" % s["target_zone"],
-                "pick (vision) %s" % s["pick_xy"],
-                "success %d   failed %d   rejected %d" % (s["ok"], s["failed"], s["rejected"]),
-                "sorting time %.1f s   camera %.1f FPS" % (s["duration_s"], s["fps"]),
-                "lighting %s   speed %.2fx" % (s["light"], s["speed"]), "joints %s" % s["joints"],
-                ("ERROR %s" % s["error"]) if s["error"] else "")))
+            self._status(snap["status"])
             for k, v in snap["stats"].items():
-                self.tree.item(k, values=(v["ok"], v["failed"]))
+                ok, bad = self.stat_rows[k]
+                ok.configure(text=str(v["ok"]))
+                bad.configure(text=str(v["failed"]), fg=RED if v["failed"] else MUTED)
+        if getattr(self.w, "_ended", False) and not snap.get("status"):
+            self.pill.configure(text="  SIMULATOR ERROR  ", bg=RED, fg="white")
         self.speed_lbl.configure(text="%.2fx" % self.speed.get())
         for line in self.w.drain_log():
-            self.log.insert("end", line + "\n")
+            tag = ("bad" if any(t in line for t in ("failed", "FAULT", "ERROR", "refused")) else
+                   "ok" if ": ok" in line or "ready" in line else "warn" if "rejected" in line or "Stop" in line else "")
+            self.log.insert("end", line + "\n", tag)
             self.log.see("end")
         self.root.after(self.period, self.loop)
+
+    def _status(self, s):
+        state = s["controller"].split(" ")[0]
+        self.pill.configure(text="  %s  " % state, bg=STATE_COLOR.get(state, GREEN),
+                            fg="#111" if state in ("STOPPED",) or state not in STATE_COLOR else "white")
+        f = self.fields
+        f["Controller"].configure(text=s["controller"], fg=STATE_COLOR.get(state, GREEN) if state != "IDLE" else TEXT)
+        f["Robot"].configure(text=s["robot"], fg=GREEN if s["robot"].startswith("moving") else TEXT)
+        f["Object"].configure(text=s["object"])
+        f["Destination"].configure(text=s["target_zone"])
+        f["Pick (vision)"].configure(text=s["pick_xy"])
+        f["Sorting time"].configure(text="%.1f s" % s["duration_s"])
+        f["Camera"].configure(text="%.1f FPS  \u00b7  %s light  \u00b7  %.2fx" % (s["fps"], s["light"], s["speed"]))
+        f["Joints"].configure(text=" ".join("%+.2f" % v for v in s["joints"]))
+        if s["error"]:
+            f["Robot"].configure(text="ERROR %s" % s["error"], fg=RED)
+        for key, n in (("Success", s["ok"]), ("Failed", s["failed"]), ("Rejected", s["rejected"])):
+            self.count[key].configure(text=str(n))
 
     def close(self):
         self.w.close()
@@ -458,7 +624,7 @@ def main(cfg):
     import tkinter as tk
     worker = SimProcess(cfg).start()
     root = tk.Tk()
-    root.geometry("1280x860")
+    root.geometry("1440x900")
     App(root, worker)
     root.mainloop()
     return 0

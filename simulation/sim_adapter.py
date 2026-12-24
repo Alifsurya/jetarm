@@ -36,6 +36,7 @@ class SimRobotAdapter(object):
         self.halt = threading.Event()       # GUI Stop: kept until the operator clears it (Start/Reset/Home)
         self.placed = {}            # zone_id -> bodies this adapter released there (for the sim operator)
         self.held = self.cst = self.released = None
+        self.free = set()           # bodies touched when Home starts: tolerated while backing away
         self.last = None            # summary of the last call (evaluation/log)
         self.phase = None
         r = sim.robot
@@ -91,20 +92,31 @@ class SimRobotAdapter(object):
             self.current = None
 
     def home(self):
-        """Release whatever is held (it drops) and move to the observe pose with collision checks.
+        """Release whatever is held (it drops), lift the gripper straight up to the approach height
+        (a stop may leave the fingers around a block), then move to the observe pose, with collision
+        checks. Contact with bodies already touched at the start is tolerated while backing away.
         Returns status, detail and the dropped body (None if nothing was held)."""
         self.stop_flag.clear()
         dropped = None
         if self.cst is not None:
             p.removeConstraint(self.cst, **self.k)
-            dropped, self.released, self.held, self.cst = self.held, self.held, None, None
+            dropped, self.held, self.cst = self.held, None, None
+        self.free = {ct[2] for ct in p.getContactPoints(bodyA=self.sim.robot, **self.k)} - {self.sim.table}
+        if dropped is not None:
+            self.free.add(dropped)
         try:
-            self._move(self.observe[0], self.observe[1], self.c["move_s"], "release")  # may brush a drop
+            tool = [(u + v) / 2 for u, v in zip(*[p.getLinkState(self.sim.robot, f, computeForwardKinematics=True,
+                                                                 **self.k)[4] for f in self.fingers])]
+            o = self.sim.cfg["objects"]
+            up = self.ik(tool[:2], max(o["color_block_size"], o["card_block_size"]) + self.c["approach_dz_m"])
+            if up is not None and self.sim.joints(self.sim.arm) != self.observe[0]:
+                self._move(up, self.sim.joints(self.sim.grip)[0] / self.travel, self.c["slow_s"], "retreat")  # keep the opening
+            self._move(self.observe[0], self.observe[1], self.c["move_s"], "release")
             return {"status": "ok", "detail": "sim: at observe pose", "dropped": dropped}
         except _Abort as e:
             return {"status": "failed", "detail": "sim: home %s" % e, "dropped": dropped}
         finally:
-            self.phase, self.released = None, None
+            self.phase, self.free = None, set()
 
     def _pick_place(self, plan):
         size = self.sim.cfg["objects"]["color_block_size" if plan["class_id"].startswith("color_")
@@ -188,7 +200,7 @@ class SimRobotAdapter(object):
             body, link = ct[2], ct[3]
             if (link == -1 and body == self.sim.table) or body == self.held:
                 continue
-            if body == self.released and self.phase in ("release", "retreat"):
+            if (body == self.released or body in self.free) and self.phase in ("release", "retreat"):
                 continue  # fingers may still brush the block just set down while opening/lifting
             if self.phase == "close" and link in self.fingers + [self.glink] and body != self.sim.table:
                 self.touched.add(body)  # checked after closing: only the grasped body may be touched

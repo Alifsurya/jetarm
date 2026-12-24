@@ -24,6 +24,12 @@ def circle(r, n=24, cx=0.0, cy=0.0):
     return [(cx + r * math.cos(2 * math.pi * i / n), cy + r * math.sin(2 * math.pi * i / n)) for i in range(n)]
 
 
+def octagon(w, d, c):
+    """Rectangle w x d with chamfered corners c (square-tube bracket profile)."""
+    return [(-w / 2 + c, -d / 2), (w / 2 - c, -d / 2), (w / 2, -d / 2 + c), (w / 2, d / 2 - c), (w / 2 - c, d / 2),
+            (-w / 2 + c, d / 2), (-w / 2, d / 2 - c), (-w / 2, -d / 2 + c)]
+
+
 def gear(r_in, r_out, teeth=12):
     pts = []
     for i in range(teeth * 4):
@@ -160,27 +166,35 @@ def card_block(s, border=0.12):
 
 # ------------------------------------------------------------------ robot parts
 def arm_segment(length, width, depth, plate=0.0025):
-    """Green link: two rounded side plates (in xz) joined by a cross plate, servo-sized gap inside."""
+    """Green link: two rounded side plates (in xz) at the joints and, between them, a closed square
+    tube with chamfered edges (the photo's bracket profile)."""
     green = Mesh()
     for y in (depth / 2, -depth / 2):
         green.extrude(stadium(length, width), plate, "xz", (0, y, 0))
-    green.box((width * 0.92, depth, plate), (0, 0, length * 0.5))
-    if length > 0.03:  # closed box section between the joints, like the photo
-        for x in (width / 2 - plate / 2, -width / 2 + plate / 2):
-            green.box((plate, depth, length * 0.62), (x, 0, length * 0.5))
+    if length > 0.03:
+        green.extrude(octagon(width, depth * 0.98, width * 0.2), length * 0.56, "xy", (0, 0, length * 0.5))
+    else:
+        green.box((width * 0.92, depth, plate), (0, 0, length * 0.5))
     return green
 
 
 def arm_decals(length, width, depth):
-    """Dark slots and silver horn screws on the outer faces of a segment."""
+    """Dark slots and silver screws (horn rosettes at the joints, edge screws) on a segment."""
     dark, silver = Mesh(), Mesh()
     for y in (depth / 2 + 0.0016, -depth / 2 - 0.0016):
         dark.extrude(stadium(length * 0.28, width * 0.18), 0.0008, "xz", (0, y, length * 0.36))
         for z in (0.0, length):
             silver.cyl(width * 0.12, 0.001, (0, y, z), "y", 16)
-            for k in range(8):
-                a = 2 * math.pi * k / 8
-                silver.cyl(width * 0.035, 0.0012, (width * 0.25 * math.cos(a), y, z + width * 0.25 * math.sin(a)), "y", 8)
+            for k in range(6):
+                a = 2 * math.pi * k / 6
+                silver.cyl(width * 0.04, 0.0012, (width * 0.25 * math.cos(a), y, z + width * 0.25 * math.sin(a)), "y", 10)
+        if length > 0.03:
+            for z in (length * 0.24, length * 0.76):
+                for x in (width * 0.36, -width * 0.36):
+                    silver.cyl(width * 0.035, 0.0012, (x, y, z), "y", 8)
+    if length > 0.03:  # long slot on the front/back faces of the tube
+        for x in (width / 2 + 0.0004, -width / 2 - 0.0004):
+            dark.extrude(stadium(length * 0.3, depth * 0.14), 0.0008, "yz", (x, 0, length * 0.38))
     return dark, silver
 
 
@@ -192,18 +206,37 @@ def servo(size, center=(0, 0, 0)):
 
 
 def base_box(w, h, plate=0.003):
-    """Notched green base box (4 side panels like the photo) without top."""
-    notch = [(-w / 2, 0), (w / 2, 0), (w / 2, h), (w * 0.22, h), (w * 0.15, h * 0.8), (-w * 0.15, h * 0.8),
-             (-w * 0.22, h), (-w / 2, h)]
-    lower = [(-w / 2, 0), (-w * 0.22, 0), (-w * 0.15, h * 0.2), (w * 0.15, h * 0.2), (w * 0.22, 0), (w / 2, 0),
-             (w / 2, h), (-w / 2, h)]
+    """Green base box: 4 side panels, each with a trapezoid notch at the top and the bottom (photo),
+    and a top plate."""
+    panel = [(-w / 2, 0), (-w * 0.24, 0), (-w * 0.16, h * 0.2), (w * 0.16, h * 0.2), (w * 0.24, 0), (w / 2, 0),
+             (w / 2, h), (w * 0.24, h), (w * 0.16, h * 0.78), (-w * 0.16, h * 0.78), (-w * 0.24, h), (-w / 2, h)]
     m = Mesh()
-    for k, panel in enumerate((notch, lower, notch, lower)):
-        if k % 2 == 0:
-            m.extrude(panel, plate, "xz", (0, (w / 2 - plate / 2) * (1 if k == 0 else -1), 0))
-        else:
-            m.extrude(panel, plate, "yz", ((w / 2 - plate / 2) * (1 if k == 1 else -1), 0, 0))
+    for s in (1, -1):
+        m.extrude(panel, plate, "xz", (0, s * (w / 2 - plate / 2), 0))
+        m.extrude(panel, plate, "yz", (s * (w / 2 - plate / 2), 0, 0))
     m.box((w, w, plate), (0, 0, h - plate / 2))
+    return m
+
+
+def base_holes(w, h):
+    """Dark hole pattern on the 4 base panels (two edge columns, a centre pair), as thin decals."""
+    m = Mesh()
+    r = w * 0.016
+    pts = [(u, h * v) for u in (-w * 0.42, w * 0.42) for v in (0.32, 0.5, 0.68)]
+    pts += [(u, h * v) for u in (-w * 0.07, w * 0.07) for v in (0.42, 0.58)]
+    for s in (1, -1):
+        for u, z in pts:
+            m.cyl(r, 0.0008, (u, s * (w / 2 + 0.0004), z), "y", 12)
+            m.cyl(r, 0.0008, (s * (w / 2 + 0.0004), u, z), "x", 12)
+    return m
+
+
+def screw_ring(radius, z, n=8, r=0.0016):
+    """Silver screw heads on a circle (turntable, bearing plate)."""
+    m = Mesh()
+    for k in range(n):
+        a = 2 * math.pi * (k + 0.5) / n
+        m.cyl(r, 0.0012, (radius * math.cos(a), radius * math.sin(a), z), "z", 10)
     return m
 
 
@@ -219,22 +252,34 @@ def base_plate(length, width, t, front):
 
 
 def jetson_cage(length, width, height, x_center, t=0.0025):
-    """Black sheet-metal cage over the Jetson: two side frames + top plate."""
+    """Black sheet-metal cage over the Jetson: two side frames with a chamfered window (photo) and a
+    top plate. Each frame = two mirrored C-shaped outlines (simple polygons for the triangulator)."""
+    L, H = length, height
+    m_, b0, b1, c = L * 0.12, H * 0.2, H * 0.78, L * 0.12
+    half = [(0, 0), (-L / 2, 0), (-L / 2, H), (0, H), (0, b1), (-L / 2 + m_ + c, b1), (-L / 2 + m_, b1 - c * 0.6),
+            (-L / 2 + m_, b0 + c * 0.6), (-L / 2 + m_ + c, b0), (0, b0)]
     m = Mesh()
     for y in (width / 2, -width / 2):
-        x0, x1 = x_center - length / 2, x_center + length / 2
-        m.box((length, t, height * 0.18), (x_center, y, height * 0.09))
-        m.box((length, t, height * 0.2), (x_center, y, height * 0.9))
-        m.box((length * 0.12, t, height), (x0 + length * 0.06, y, height / 2))
-        m.box((length * 0.12, t, height), (x1 - length * 0.06, y, height / 2))
+        for s in (1, -1):
+            m.extrude([(s * a, b) for a, b in half], t, "xz", (x_center, y, 0))
     m.box((length, width, t), (x_center, 0, height))
     return m
 
 
 def board(length, width, x_center, z):
+    """Carrier PCB with connector blocks (board colour)."""
     m = Mesh().box((length * 0.9, width * 0.8, 0.0016), (x_center, 0, z))
     for k in range(4):
         m.box((0.012, 0.014, 0.012), (x_center - length * 0.3 + k * 0.014, width * 0.3, z + 0.007))
+    return m
+
+
+def heatsink(length, width, x_center, z):
+    """Jetson module heatsink with fins and a fan (black), on the carrier board."""
+    m = Mesh().box((length * 0.5, width * 0.45, 0.004), (x_center, -width * 0.05, z + 0.003))
+    for k in range(7):
+        m.box((length * 0.5, 0.0012, 0.012), (x_center, -width * 0.25 + k * width * 0.066, z + 0.011))
+    m.cyl(width * 0.17, 0.004, (x_center, -width * 0.05, z + 0.019), "z", 24)
     return m
 
 

@@ -121,8 +121,11 @@ def build_urdf(robot, mesh_dir):
     base_vis = [
         _visual(mesh("base_plate", M.base_plate(bp["length"], bp["width"], t, bp["front_x"])), C["black"]),
         _visual(mesh("base_box", M.base_box(bw, bh)), C["green"], (0, 0, t)),
+        _visual(mesh("base_holes", M.base_holes(bw, bh)), C["dark"], (0, 0, t)),
+        _visual(mesh("base_screws", M.screw_ring(br + 0.006, bh + 0.0006, 8)), C["silver"], (0, 0, t)),
         _visual(mesh("jetson_cage", M.jetson_cage(cage_len, bp["width"] * 0.85, 0.065, cage_x)), C["black"], (0, 0, t)),
         _visual(mesh("jetson_board", M.board(cage_len, bp["width"] * 0.8, cage_x, 0.022)), C["board"], (0, 0, t)),
+        _visual(mesh("jetson_heatsink", M.heatsink(cage_len, bp["width"] * 0.8, cage_x, 0.0228)), C["black"], (0, 0, t)),
         _visual(cyl(br, bhh), C["silver"], (0, 0, t + bh + bhh / 2)),
     ]
     for x in (bp["front_x"] - 0.012, bp["front_x"] - bp["length"] + 0.012):
@@ -132,7 +135,10 @@ def build_urdf(robot, mesh_dir):
 
     shoulder = [_visual(cyl(tr, th), C["green"], (0, 0, th / 2)),
                 _visual(mesh("shoulder_servo", M.servo((sx, sy, sz))), C["black"], (0, 0, th + sz / 2 - 0.004)),
-                _visual(box((lw * 0.9, ld + 0.006, 0.003)), C["green"], (0, 0, th + 0.0015))]
+                _visual(box((lw * 0.9, ld + 0.006, 0.003)), C["green"], (0, 0, th + 0.0015)),
+                _visual(mesh("turntable_screws", M.screw_ring(tr - 0.006, th + 0.0006, 8)), C["silver"])]
+    for x in (sx / 2 + 0.0015, -sx / 2 - 0.0015):  # green servo holder plates (photo)
+        shoulder.append(_visual(box((0.003, sy * 0.92, sz * 0.45)), C["green"], (x, 0, th + sz * 0.225)))
 
     cam = []
     cx = -(lw / 2 + 0.004)
@@ -146,6 +152,7 @@ def build_urdf(robot, mesh_dir):
         cam.append(_visual(box((0.003, 0.032, 0.036)), C["black"], (cx, 0, a["wrist"] * 0.55)))
         cam.append(_visual(box((0.016, 0.026, 0.022)), C["black"], (cx - 0.01, 0, a["wrist"] * 0.75)))
         cam.append(_visual(cyl(0.0065, 0.012), C["dark"], (cx - 0.01, 0, a["wrist"] * 0.75 + 0.016)))
+        cam.append(_visual(cyl(0.0085, 0.002), C["silver"], (cx - 0.01, 0, a["wrist"] * 0.75 + 0.0115)))
 
     palm_z, gear_x = 0.028, lw / 2 + 0.002
     gears = M.Mesh()
@@ -156,6 +163,11 @@ def build_urdf(robot, mesh_dir):
                 _visual(box((0.004, 0.056, 0.03)), C["black"], (-gear_x + 0.005, 0, palm_z - 0.006)),
                 _visual(mesh("gripper_gears", gears), C["black"]),
                 _visual(cyl(0.012, 0.008), C["silver"], (0, 0, 0.004))]
+    screws = M.Mesh()
+    for x in (gear_x - 0.001 + 0.0025, -gear_x + 0.005 - 0.0025):  # bracket screws (outer faces)
+        for y in (0.02, 0.0075, -0.0075, -0.02):
+            screws.cyl(0.0018, 0.001, (x + (0.0005 if x > 0 else -0.0005), y, palm_z - 0.008), "x", 10)
+    grip_vis.append(_visual(mesh("gripper_screws", screws), C["silver"]))
 
     def finger(side):
         m = M.Mesh()

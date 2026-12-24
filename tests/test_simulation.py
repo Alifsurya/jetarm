@@ -394,6 +394,33 @@ class SortingSimTest(unittest.TestCase):
         self.assertEqual(len(ss.adapter.placed), 0)
         ss.adapter.reset()
 
+    def test_home_after_stop_near_block(self):  # SIM-05B: Stop with the fingers around / holding a block
+        sim, a = self.sim, self.ss.adapter
+        for phase, steps in (("descend", int(self.ss.adapter.c["slow_s"] * 240 * 0.95)), ("lift", 40)):
+            a.reset()
+            sim.place(["color_red"])
+            sim.step(60)
+            xy = sim.objects["color_red"]["xy"]  # test fixture: plan a real grasp of the block
+            n = [0]
+
+            def hook():
+                if a.phase == phase:
+                    n[0] += 1
+                    if n[0] >= steps:
+                        a.halt.set()
+            a.on_step = hook
+            res = a.pick_place({"class_id": "color_red", "zone_id": "DROP_COLOR_RED",
+                                "pick_pose_m": [xy[0], xy[1], 0.035], "place_pose_m": [0.064, 0.228, 0.0]})
+            a.on_step = None
+            self.assertEqual(res["status"], "failed")
+            self.assertIn("stop requested during " + phase, res["detail"])
+            a.halt.clear()
+            home = a.home()
+            self.assertEqual(home["status"], "ok", home["detail"])
+            self.assertLess(max(abs(u - v) for u, v in zip(sim.joints(sim.arm), a.observe[0])), 0.06)
+            self.assertEqual(home["dropped"] is not None, phase == "lift")
+        a.reset()
+
 
 def _wait(cond, timeout):
     import time
@@ -447,7 +474,8 @@ class SimGuiTest(unittest.TestCase):  # SIM-05: worker logic (thread mode), chil
             self.assertTrue(_wait(lambda: st().get("controller") == "IDLE", 30))
             self.assertEqual((st()["ok"], st()["failed"]), (0, 0))
             w.send("home")
-            self.assertTrue(_wait(lambda: log.extend(w.drain_log()) or any("Home: sim: at observe" in l for l in log), 30))
+            self.assertTrue(_wait(lambda: log.extend(w.drain_log()) or any("Home: sim: at observe" in l for l in log), 30),
+                            "\n".join(log))
             self.assertTrue(any("stop requested during" in l for l in log))  # aborted cycle logged
         finally:
             w.close()
@@ -465,12 +493,16 @@ class SimGuiTest(unittest.TestCase):  # SIM-05: worker logic (thread mode), chil
             ok = _wait(lambda: (root.update(), w.snapshot()[1].get("status") is not None)[1], 120)
             self.assertTrue(ok)
             root.update()
-            self.assertIn("SIMULATION", app.status.get())
-            self.assertEqual(len(app.tree.get_children()), 7)
+            self.assertIn("SIMULATION", app.root.title())
+            self.assertNotEqual(app.pill.cget("text").strip(), "STARTING")  # status arrived
+            self.assertEqual(len(app.stat_rows), 7)
             app.close()
         finally:
             if w.proc.is_alive():
                 w.close()
+            import gc
+            app = root = None  # free Tk objects here (main thread): a GC in a later worker thread aborts Tcl
+            gc.collect()
         self.assertFalse(w.proc.is_alive())
 
 

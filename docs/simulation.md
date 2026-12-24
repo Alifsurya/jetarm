@@ -62,8 +62,14 @@ through a linkage). Finger travel widened from 14 to 30 mm in SIM-04 so the 40 m
 (opened fingers slide further out of the gripper body than the vendor claw would). Every dimension (proportions estimated from the photos, scale from an assumed
 0.12 m base box), joint limit, mass, inertia, axis assignment and the finger type are **SIM_ONLY**,
 not a Hiwonder specification and not servo characteristics. Do not use it for kinematics/IK of the
-real arm. Known visual differences: claw fingers slimmer and straighter than the vendor claw, no
-holes in the plates, flat shading, Jetson board/cables simplified.
+real arm. SIM-05B (visual only, same collision boxes, joints, limits and kinematics): arm links are
+a closed square tube with chamfered edges between rounded joint plates (photo profile), 6-screw horn
+rosettes, edge screws, slots on side and front faces; base box with top and bottom notches on all
+4 panels and a dark hole pattern; screw rings on the bearing plate and turntable; green servo
+holder plates at the shoulder; Jetson cage side frames with a chamfered window, heatsink with fins
+and fan; gripper bracket screws; silver lens ring on the camera; green `[0.33, 0.72, 0.27]`.
+Remaining differences: claw fingers slimmer and straighter than the vendor claw, holes are decals
+(not cut through), flat colours (no anodised texture), Jetson board/cables simplified.
 
 Replace with the official model: put the URDF (and meshes) locally, set `robot.urdf` to its path and
 `robot.arm_joints` / `robot.gripper_joints` / `gripper_open_m` to its joint names and values; the
@@ -267,7 +273,7 @@ Behaviour:
   not an emergency stop.
 - Reset (from STOPPED/FAULT): controller IDLE, statistics and sorting time cleared, the sim operator
   moves a dropped object and the zones' objects to the bin and confirms the zones free, arm home.
-- Home (not while sorting): releases a held object and moves to the observe pose with collision checks.
+- Home (not while sorting): releases a held object, lifts the gripper straight up to the approach height keeping its opening (a Stop may leave the fingers around a block), then moves to the observe pose, with collision checks; contact with bodies already touched when Home starts is tolerated while backing away (SIM-05B review fix).
 - The camera is only read in the observe pose, so during motion the camera panel shows the last scan.
 
 Responsiveness: PyBullet holds the Python GIL while rendering (~0.6 s per supersampled camera
@@ -280,6 +286,35 @@ refused, Reset -> IDLE with cleared statistics, Home ok, aborted cycle in the lo
 Tk App open, status shows SIMULATION, 7 class rows, close ends the process. Scripted real window
 (Start pressed by script, 45 s): 3 objects sorted (color_red 1, food_waste 2), screenshot checked
 (banner, 3D arm moving, camera detections, status object/destination/phase, table, log).
+
+## Visual quality and dashboard (SIM-05B)
+Same command (`python simulate_3d.py --app`). Visual changes only; physics engine (PyBullet),
+collision shapes, joints, limits, kinematics, sorting logic and OpenCV algorithms unchanged.
+References: the local Hiwonder product renders listed above (front-left and front-right views of
+both camera variants), the official map and Waste Card sheet; no new download.
+- Presentation camera (`JetArmSim.render`, GUI only): orbit camera (drag = orbit, wheel = zoom,
+  Perspective / Top / Front / Side presets from `cameras.*`), TinyRenderer with shadows and specular
+  light, dark studio background (from the segmentation mask), outlines and labels of the 7 zones.
+  The detection input stays `jetarm_camera()` with its unchanged renderer settings.
+- Table: procedural wood texture (`wood_table.png` in `out_dir`, fixed seed, mean colour of the old
+  plain table); same box and collision.
+- Dashboard: dark theme with JetArm-green accent; header with SIMULATION badge, success / failed /
+  rejected counters and the controller state; 3D workcell as the main panel; OpenCV camera panel;
+  compact robot status (controller with reason, robot phase, object, destination, vision pick xy,
+  sorting time, camera FPS / lighting / speed, joints); control bar (Start, Stop, Reset, Home, Add
+  object, lighting, speed); activity log (colour-coded) and per-class table (3 colours | 4 waste
+  categories). One window; panels and the 3D render size follow the window (min 1024x680).
+  A simulator start-up failure shows SIMULATOR ERROR and a log line.
+- Performance: 3D frames at most every 0.1 s plus the render time (~0.12-0.18 s at 800x500), only
+  while sorting, moving or after a view change, otherwise every 2 s; orbit/zoom/speed are applied
+  during motion (adapter step hook), other commands wait for the end of the cycle (Stop acts at once).
+  Measured: Tk loop gap <= 0.08 s.
+
+Checked (2026-12-24, laptop, jetarm-sim): before/after renders front, side, top-down and GUI
+screenshots inspected by Claude (not by the owner); every control driven by script in the real
+window (view presets, orbit, zoom, Start, Add, lighting, speed, Stop during motion -> FAULT, Start
+refused, Reset, Home, Start -> sorted); `--eval-vision` unchanged (14/15/15/16 of 16 correct, 0 wrong,
+0 false accepts, xy error max 7.4 mm); `--headless --sort` 64/64 correct zone, 0 faults (498.8 s).
 
 ## Limits
 - Pick and place uses a fixed constraint after a contact check, not a tuned friction grasp; IK,

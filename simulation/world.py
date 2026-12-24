@@ -54,6 +54,30 @@ class JetArmSim(object):
         col = p.createCollisionShape(p.GEOM_BOX, halfExtents=half, **self.k)
         vis = p.createVisualShape(p.GEOM_BOX, halfExtents=half, rgbaColor=[0.62, 0.47, 0.33, 1], **self.k)
         self.table = self._body(vis, [self.cfg["table"]["center_x"], 0, -t[2] / 2], col)
+        tex = self._wood_texture()
+        if tex:  # visual only: same box, same mean colour as before (the wrist camera sees its edge)
+            p.changeVisualShape(self.table, -1, rgbaColor=[1, 1, 1, 1], textureUniqueId=p.loadTexture(tex, **self.k),
+                                **self.k)
+
+    def _wood_texture(self, size=512, seed=7):
+        """Deterministic procedural wood grain PNG (SIM_ONLY look, mean ~ the old plain colour)."""
+        import numpy as np
+        import cv2
+        path = os.path.join(self.out_dir, "wood_table.png")
+        if not os.path.isfile(path):
+            rng = np.random.RandomState(seed)
+            y = np.linspace(0, 1, size)[:, None]
+            x = np.linspace(0, 1, size)[None, :]
+            noise = cv2.GaussianBlur(rng.rand(size, size).astype(np.float32), (0, 0), 6)
+            grain = np.sin((y * 38 + noise * 6 + 0.15 * np.sin(x * 9)) * np.pi)
+            fine = cv2.GaussianBlur(rng.rand(size, size).astype(np.float32), (0, 0), 1.2)
+            v = 0.85 + 0.07 * grain + 0.1 * (fine - 0.5)
+            base = np.array([0.33, 0.47, 0.62], np.float32)  # BGR of the old plain table colour
+            img = np.clip(v[..., None] * base[None, None, :] * 255 / 0.85, 0, 255).astype(np.uint8)
+            if not os.path.isdir(self.out_dir):
+                os.makedirs(self.out_dir)
+            cv2.imwrite(path, img)
+        return path
 
     def _plate(self, center, size, rgba, z):
         vis = p.createVisualShape(p.GEOM_BOX, halfExtents=[size[0] / 2, size[1] / 2, 0.0005], rgbaColor=rgba, **self.k)
@@ -134,6 +158,55 @@ class JetArmSim(object):
         img = p.getCameraImage(w, h, view, proj, renderer=p.ER_TINY_RENDERER, lightDirection=[0.4, -0.3, 1.0],
                                shadow=1, **self.k)[2]
         return np.reshape(np.asarray(img, np.uint8), (h, w, 4))[:, :, :3]
+
+    # ------------------------------------------------------------ SIM-05B presentation view (GUI only)
+    def orbit_preset(self, name):
+        """Named SIM_ONLY viewpoint -> orbit parameters (target, distance, yaw, pitch) in degrees."""
+        import math
+        c = self.cfg["cameras"][name]
+        dx, dy, dz = [e - t for e, t in zip(c["eye"], c["target"])]
+        dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if abs(dx) + abs(dy) < 1e-6:  # straight down: image up = the preset's up vector
+            dx, dy = -c.get("up", [1, 0, 0])[0], -c.get("up", [1, 0, 0])[1]
+        yaw = math.degrees(math.atan2(dy, dx)) + 90
+        pitch = max(-89.0, -math.degrees(math.asin(dz / dist)))
+        return {"target": list(c["target"]), "dist": dist, "yaw": yaw, "pitch": pitch, "fov": c["fov"]}
+
+    def render(self, orbit, size=(800, 500), zones=True, ss=1.0):
+        """Presentation image (BGR) for the operator GUI: orbit camera, shadows, specular light,
+        studio background, zone outlines + labels. Never used by detection: the OpenCV input is
+        jetarm_camera(), whose renderer settings are unchanged."""
+        import numpy as np
+        import cv2
+        from simulation.camera_vision import project, _corners
+        w, h = size
+        W, H = int(w * ss), int(h * ss)
+        view = p.computeViewMatrixFromYawPitchRoll(orbit["target"], orbit["dist"], orbit["yaw"], orbit["pitch"], 0, 2)
+        proj = p.computeProjectionMatrixFOV(orbit.get("fov", 45), float(w) / h, 0.01, 4.0)
+        _, _, rgb, _, seg = p.getCameraImage(W, H, view, proj, renderer=p.ER_TINY_RENDERER, shadow=1,
+                                             lightDirection=[0.6, -0.8, 1.6], lightColor=[1, 0.98, 0.94],
+                                             lightAmbientCoeff=0.5, lightDiffuseCoeff=0.62, lightSpecularCoeff=0.22,
+                                             **self.k)
+        img = np.reshape(np.asarray(rgb, np.uint8), (H, W, 4))[:, :, 2::-1].copy()  # RGB -> BGR
+        bg = np.reshape(np.asarray(seg), (H, W)) < 0
+        g = np.linspace(0, 1, H, dtype=np.float32)[:, None, None]
+        grad = ((1 - g) * np.array([58, 50, 44], np.float32) + g * np.array([24, 21, 18], np.float32))
+        img[bg] = np.broadcast_to(grad, (H, W, 3))[bg].astype(np.uint8)
+        if ss != 1.0:
+            img = cv2.resize(img, (w, h), interpolation=cv2.INTER_AREA)
+        if zones:
+            for z in self.zones.values():
+                px = project(view, proj, (w, h), _corners(z, 0.002)).astype(np.int32)
+                bgr = tuple(int(255 * c) for c in z["rgba"][2::-1])
+                cv2.polylines(img, [px], True, bgr, 2, cv2.LINE_AA)
+                c = px.mean(axis=0).astype(int)
+                label = z["zone_id"].replace("DROP_", "").replace("WASTE_", "").replace("COLOR_", "")
+                (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.34, 1)
+                x0, y0 = int(c[0] - tw / 2), int(c[1] + th / 2)
+                box = img[max(y0 - th - 3, 0):y0 + 4, max(x0 - 4, 0):x0 + tw + 4]
+                box[:] = (box * 0.35).astype(np.uint8)  # translucent dark label plate
+                cv2.putText(img, label, (x0, y0), cv2.FONT_HERSHEY_SIMPLEX, 0.34, (240, 240, 240), 1, cv2.LINE_AA)
+        return img
 
     # ------------------------------------------------------------ SIM-03 virtual JetArm camera
     def jetarm_view(self):
