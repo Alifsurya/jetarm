@@ -1,0 +1,266 @@
+{
+  "capture_dataset.py": {
+    "mtime": 1797670042.1025462,
+    "seen": 1798094792.504769,
+    "ast_hash": "d3ae23e383ca9d07dd8edeead00d10d0",
+    "semantic_hash": "d3ae23e383ca9d07dd8edeead00d10d0"
+  },
+  "config/colors.json": {
+    "mtime": 1797668346.5135162,
+    "seen": 1798094792.5047758,
+    "ast_hash": "7d964cf4a77c09ae72c0d17f2fc6257c",
+    "semantic_hash": "7d964cf4a77c09ae72c0d17f2fc6257c"
+  },
+  "main.py": {
+    "mtime": 1797668346.5145183,
+    "seen": 1798094792.504779,
+    "ast_hash": "72b442937a29a6b0d5b77a0124042b21",
+    "semantic_hash": "72b442937a29a6b0d5b77a0124042b21"
+  },
+  "tests/test_color_detector.py": {
+    "mtime": 1797668346.5155168,
+    "seen": 1798094792.5047808,
+    "ast_hash": "c1e12365d139d8f926f0be0d8524f779",
+    "semantic_hash": "c1e12365d139d8f926f0be0d8524f779"
+  },
+  "vision/__init__.py": {
+    "mtime": 1797668346.5155168,
+    "seen": 1798094792.5047824,
+    "ast_hash": "ec6e71e91e8697737022c2cc854258b6",
+    "semantic_hash": "ec6e71e91e8697737022c2cc854258b6"
+  },
+  "vision/color_detector.py": {
+    "mtime": 1797668346.5165238,
+    "seen": 1798094792.5047836,
+    "ast_hash": "38415d35baa11edc40935b09e2ceb37b",
+    "semantic_hash": "38415d35baa11edc40935b09e2ceb37b"
+  },
+  "README.md": {
+    "mtime": 1797668346.5135162,
+    "seen": 1798094792.5047853,
+    "ast_hash": "c7d03d441959cec016c6a314d6f32225",
+    "semantic_hash": "c7d03d441959cec016c6a314d6f32225"
+  },
+  "dataset_color_block/README.txt": {
+    "mtime": 1797668460.367645,
+    "seen": 1798094792.5047867,
+    "ast_hash": "3f6aa95ab03cec6c667b56a1540ff3a4",
+    "semantic_hash": "3f6aa95ab03cec6c667b56a1540ff3a4"
+  },
+  "dataset_color_block/labels/block_01.txt": {
+    "mtime": 1797668460.5573444,
+    "seen": 1798094792.504788,
+    "ast_hash": "8a2c358af065af5a3eb868de126c87fe",
+    "semantic_hash": "8a2c358af065af5a3eb868de126c87fe"
+  },
+  "dataset_color_block/labels/block_02.txt": {
+    "mtime": 1797668460.5733516,
+    "seen": 1798094792.5047894,
+    "ast_hash": "b809baba9521e1f0cffc0b401c5ca40c",
+    "semantic_hash": "b809baba9521e1f0cffc0b401c5ca40c"
+  },
+  "dataset_color_block/labels/block_03.txt": {
+    "mtime": 1797668460.5733516,
+    "seen": 1798094792.5047908,
+    "ast_hash": "de9d3cc4b16b27b1bb4d792b7c99b49c",
+    "semantic_hash": "de9d3cc4b16b27b1bb4d792b7c99b49c"
+  },
+  "dataset_color_block/labels/block_04.txt": {
+    "mtime": 1797668460.593538,
+    "seen": 1798094792.5047922,
+    "ast_hash": "31de2dc49f3709a6207c96463bf8e64a",
+    "semantic_hash": "31de2dc49f3709a6207c96463bf8e64a"
+  },
+  "dataset_color_block/labels/block_05.txt": {
+    "mtime": 1797668460.5955484,
+    "seen": 1798094792.5047936,
+    "ast_hash": "ef92c48cb1bd491b666d5ce82d2e3d93",
+    "semantic_hash": "ef92c48cb1bd491b666d5ce82d2e3d93"
+  },
+  "dataset_color_block/labels/block_07.txt": {
+    "mtime": 1797668460.611137,
+    "seen": 1798094792.5047948,
+    "ast_hash": "ecde8cb83c723662fc6de3c5845c438d",
+    "semantic_hash": "ecde8cb83c723662fc6de3c5845c438d"
+  },
+  "dataset_color_block/labels/block_08.txt": {
+    "mtime": 1797668460.620783,
+    "seen": 1798094792.5047963,
+    "ast_hash": "c4fe390600a32df6ad050a0aa7f65230",
+    "semantic_hash": "c4fe390600a32df6ad050a0aa7f65230"
+  },
+  "dataset_color_block/labels/block_09.txt": {
+    "mtime": 1797668460.6310842,
+    "seen": 1798094792.5047975,
+    "ast_hash": "aa8e02a846b5b6de20660ab26c235043",
+    "semantic_hash": "aa8e02a846b5b6de20660ab26c235043"
+  },
+  "dataset_color_block/labels/block_10.txt": {
+    "mtime": 1797668460.6366873,
+    "seen": 1798094792.5047987,
+    "ast_hash": "5c214636e254a4b424e1cf2e77322caa",
+    "semantic_hash": "5c214636e254a4b424e1cf2e77322caa"
+  },
+  "dataset_color_block/labels/block_11.txt": {
+    "mtime": 1797668460.6366873,
+    "seen": 1798094792.5048,
+    "ast_hash": "d3f999619a40ffae6bd78521b9416dcf",
+    "semantic_hash": "d3f999619a40ffae6bd78521b9416dcf"
+  },
+  "dataset_color_block/labels/block_12.txt": {
+    "mtime": 1797668460.6528385,
+    "seen": 1798094792.5048013,
+    "ast_hash": "451b868ee0f507a5bc04b0df910a0370",
+    "semantic_hash": "451b868ee0f507a5bc04b0df910a0370"
+  },
+  "dataset_color_block/labels/block_13.txt": {
+    "mtime": 1797668460.66583,
+    "seen": 1798094792.5048027,
+    "ast_hash": "75eaef063cd2fc83b41d4367ab0aa35a",
+    "semantic_hash": "75eaef063cd2fc83b41d4367ab0aa35a"
+  },
+  "dataset_color_block/labels/block_14.txt": {
+    "mtime": 1797668460.6686635,
+    "seen": 1798094792.5048041,
+    "ast_hash": "dc2ea318fc2600602f52e0995a23b331",
+    "semantic_hash": "dc2ea318fc2600602f52e0995a23b331"
+  },
+  "dataset_color_block/labels/block_15.txt": {
+    "mtime": 1797668460.6828742,
+    "seen": 1798094792.5048053,
+    "ast_hash": "7e2a36f7c9e9bfdaaad5553e33c41b5d",
+    "semantic_hash": "7e2a36f7c9e9bfdaaad5553e33c41b5d"
+  },
+  "dataset_color_block/labels/block_16.txt": {
+    "mtime": 1797668460.6846392,
+    "seen": 1798094792.504807,
+    "ast_hash": "8e764168150c59927ae29bd1c696117c",
+    "semantic_hash": "8e764168150c59927ae29bd1c696117c"
+  },
+  "dataset_color_block/labels/block_17.txt": {
+    "mtime": 1797668460.700413,
+    "seen": 1798094792.5048082,
+    "ast_hash": "9905f21cec925917de98b3c62c02f6a8",
+    "semantic_hash": "9905f21cec925917de98b3c62c02f6a8"
+  },
+  "dataset_color_block/labels/block_18.txt": {
+    "mtime": 1797668460.709422,
+    "seen": 1798094792.5048096,
+    "ast_hash": "97d28c05c212bc15b2d1ab89ad2f4441",
+    "semantic_hash": "97d28c05c212bc15b2d1ab89ad2f4441"
+  },
+  "dataset_color_block/labels/block_19.txt": {
+    "mtime": 1797668460.716098,
+    "seen": 1798094792.5048108,
+    "ast_hash": "15c17afb20806aea793ff96f044a352c",
+    "semantic_hash": "15c17afb20806aea793ff96f044a352c"
+  },
+  "dataset_color_block/images/block_01.jpg": {
+    "mtime": 1797668460.3993766,
+    "seen": 1798094792.5048122,
+    "ast_hash": "7e0dd948113f8e1a2fd595a4bd31aa7a",
+    "semantic_hash": "7e0dd948113f8e1a2fd595a4bd31aa7a"
+  },
+  "dataset_color_block/images/block_02.jpg": {
+    "mtime": 1797668460.4092076,
+    "seen": 1798094792.5048137,
+    "ast_hash": "5c8fa7a0f199af1a937187c2acab3623",
+    "semantic_hash": "5c8fa7a0f199af1a937187c2acab3623"
+  },
+  "dataset_color_block/images/block_03.jpg": {
+    "mtime": 1797668460.4151092,
+    "seen": 1798094792.5048146,
+    "ast_hash": "f6005682ca6638e24143fc9a7fd24831",
+    "semantic_hash": "f6005682ca6638e24143fc9a7fd24831"
+  },
+  "dataset_color_block/images/block_04.jpg": {
+    "mtime": 1797668460.431061,
+    "seen": 1798094792.5048158,
+    "ast_hash": "6e6c1b392bf9d6e7169c68bda0e21aa6",
+    "semantic_hash": "6e6c1b392bf9d6e7169c68bda0e21aa6"
+  },
+  "dataset_color_block/images/block_05.jpg": {
+    "mtime": 1797668460.431061,
+    "seen": 1798094792.5048172,
+    "ast_hash": "d4d9b5dfa640415a8bf42de5b0fab140",
+    "semantic_hash": "d4d9b5dfa640415a8bf42de5b0fab140"
+  },
+  "dataset_color_block/images/block_07.jpg": {
+    "mtime": 1797668460.447065,
+    "seen": 1798094792.5048184,
+    "ast_hash": "7e410a4e5c1688a2f46fd840c5a68d25",
+    "semantic_hash": "7e410a4e5c1688a2f46fd840c5a68d25"
+  },
+  "dataset_color_block/images/block_08.jpg": {
+    "mtime": 1797668460.447065,
+    "seen": 1798094792.5048196,
+    "ast_hash": "af2b25f6387880f3db18a431a8c3f9b7",
+    "semantic_hash": "af2b25f6387880f3db18a431a8c3f9b7"
+  },
+  "dataset_color_block/images/block_09.jpg": {
+    "mtime": 1797668460.4627526,
+    "seen": 1798094792.5048213,
+    "ast_hash": "01ac6efd2bea52cc69929874634d8363",
+    "semantic_hash": "01ac6efd2bea52cc69929874634d8363"
+  },
+  "dataset_color_block/images/block_10.jpg": {
+    "mtime": 1797668460.4784255,
+    "seen": 1798094792.5048223,
+    "ast_hash": "585f3b818924b4f8316e788038f8d6d5",
+    "semantic_hash": "585f3b818924b4f8316e788038f8d6d5"
+  },
+  "dataset_color_block/images/block_11.jpg": {
+    "mtime": 1797668460.4784255,
+    "seen": 1798094792.504824,
+    "ast_hash": "670a6cf18cad5c55485ea783311b043b",
+    "semantic_hash": "670a6cf18cad5c55485ea783311b043b"
+  },
+  "dataset_color_block/images/block_12.jpg": {
+    "mtime": 1797668460.4941893,
+    "seen": 1798094792.5048249,
+    "ast_hash": "1751aeed0991bebfccf334e5b7182311",
+    "semantic_hash": "1751aeed0991bebfccf334e5b7182311"
+  },
+  "dataset_color_block/images/block_13.jpg": {
+    "mtime": 1797668460.4941893,
+    "seen": 1798094792.5048263,
+    "ast_hash": "e0e1c6c5b547f9b86ccd9acf7bbd264a",
+    "semantic_hash": "e0e1c6c5b547f9b86ccd9acf7bbd264a"
+  },
+  "dataset_color_block/images/block_14.jpg": {
+    "mtime": 1797668460.5120943,
+    "seen": 1798094792.5048277,
+    "ast_hash": "e75bc0f8b9cada27f4be53cb781e61ed",
+    "semantic_hash": "e75bc0f8b9cada27f4be53cb781e61ed"
+  },
+  "dataset_color_block/images/block_15.jpg": {
+    "mtime": 1797668460.5141969,
+    "seen": 1798094792.504829,
+    "ast_hash": "d1e278110e009fca9f7bc2e5ddc1ce11",
+    "semantic_hash": "d1e278110e009fca9f7bc2e5ddc1ce11"
+  },
+  "dataset_color_block/images/block_16.jpg": {
+    "mtime": 1797668460.5259805,
+    "seen": 1798094792.5048301,
+    "ast_hash": "15f3426bc4b6bd954d9ab19fb0488a21",
+    "semantic_hash": "15f3426bc4b6bd954d9ab19fb0488a21"
+  },
+  "dataset_color_block/images/block_17.jpg": {
+    "mtime": 1797668460.5259805,
+    "seen": 1798094792.5048316,
+    "ast_hash": "d69cbf5f642e7661e80569748ff9fed5",
+    "semantic_hash": "d69cbf5f642e7661e80569748ff9fed5"
+  },
+  "dataset_color_block/images/block_18.jpg": {
+    "mtime": 1797668460.5416346,
+    "seen": 1798094792.5048325,
+    "ast_hash": "09eb621c639c4c9906e0fb8178470e4d",
+    "semantic_hash": "09eb621c639c4c9906e0fb8178470e4d"
+  },
+  "dataset_color_block/images/block_19.jpg": {
+    "mtime": 1797668460.5495672,
+    "seen": 1798094792.5048385,
+    "ast_hash": "61003c7631e88821d46753f827da1a57",
+    "semantic_hash": "61003c7631e88821d46753f827da1a57"
+  }
+}
