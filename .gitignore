@@ -7,3 +7,12 @@ output/
 # local vendor asset and generated datasets (not committed)
 vendor_reference/
 waste_dataset*/
+
+# local project context for Claude Code (kept in repo folder, not committed)
+/CLAUDE.md
+/JETARM_KNOWLEDGE.md
+/JETARM_PRD.md
+/JETARM_TASKS.md
+/PROGRESS.md
+/REFERENSI-HIWONDER.md
+/docs/environment.md
