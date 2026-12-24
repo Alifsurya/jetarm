@@ -44,3 +44,19 @@ Drawing the config: `python live_vision.py roi --frame <empty-map frame> --out c
 - Empty-map frame from the observation pose, then the ROI and exclusion polygons drawn on it, verified by the owner.
 - Live preview with the JetArm camera: an empty map must give no target. Also check printed tiles and the marker, edge and partial objects, normal and dim light, and an unplugged camera giving DISCONNECTED.
 - A JetArm-calibrated LAB profile (Step 02). Measure the actual FPS on the Jetson Nano.
+
+## Step 06: one automatic mode (color + Waste Card)
+`live_vision.py run` now runs LAB Color Blocks and the classical Waste Card matcher together by
+default (needs the local reference sheet, see `docs/waste_recognition.md`); `--color-only` is for
+debugging only.
+- Fusion (`vision.live.fuse`): a color blob overlapping an accepted card (bbox overlap > 0.5 of the
+  smaller box) is `duplicate_of_card`; overlapping a card that was found but not identified
+  (unknown/ambiguous/partial/roi_edge) is `card_unreadable`; overlapping accepted cards keep the one
+  with more inliers (`duplicate`). A class without a drop zone in `config/waste_items.json` is
+  `no_drop_zone`.
+- Each detection: detector, label, class_id, drop_zone, bbox, center_px, track_id, stable,
+  `valid=False` (`not_calibrated`).
+- `select_target`: one stable target per cycle; keeps the previous track while stable, else the
+  smallest (y, x) center. Provisional order (vision only) until Step 07/08.
+- Limit: a card with no geometric candidate at all (ORB finds nothing) cannot suppress a color blob
+  on its print; such a blob still has to pass the shape filters. Needs real mixed/negative data.

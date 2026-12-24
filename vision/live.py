@@ -11,7 +11,7 @@ import zlib
 
 import cv2
 
-from vision.color_detector import detect_color_blocks
+from vision.color_detector import _overlap, detect_color_blocks
 
 IMG_EXT = (".jpg", ".jpeg", ".png", ".bmp")
 COLOR_CLASS = {"merah": "color_red", "hijau": "color_green", "biru": "color_blue"}
@@ -131,17 +131,79 @@ class Stabilizer(object):
         return detections
 
 
-def process(frame, state, ts, frame_id, profile, mask, stabilizer):
-    """One vision step -> (detections, rejected). valid stays False until Step 07 calibration."""
+def _waste_box(d):
+    x0, y0, x1, y1 = d["bbox_xyxy_px"]
+    return (int(x0), int(y0), max(1, int(x1 - x0)), max(1, int(y1 - y0)))
+
+
+def fuse(colors, wastes, waste_rej, max_overlap=0.5):
+    """One detection per physical object; a card wins over color found on its print.
+
+    Color blobs overlapping an accepted card are duplicates of it; color blobs overlapping a card
+    that was found but not identified (unknown/ambiguous/partial/roi_edge) are rejected: an
+    unreadable card is never treated as a plain Color Block. Overlapping accepted cards keep the
+    one with more inliers.
+    """
+    rejected, kept = [], []
+    for w in sorted(wastes, key=lambda d: -d["inliers"]):
+        if any(_overlap(_waste_box(w), _waste_box(k)) > max_overlap for k in kept):
+            w["reason"] = "duplicate"
+            rejected.append(w)
+        else:
+            kept.append(w)
+    cards = [w for w in waste_rej if "quad_px" in w and w["reason"] != "bad_geometry"]
+    out = []
+    for c in colors:
+        if any(_overlap(c["bbox"], _waste_box(w)) > max_overlap for w in kept):
+            c["reason"] = "duplicate_of_card"
+        elif any(_overlap(c["bbox"], _waste_box(w)) > max_overlap for w in cards):
+            c["reason"] = "card_unreadable"
+        else:
+            out.append(c)
+            continue
+        rejected.append(c)
+    return kept + out, rejected
+
+
+def process(frame, state, ts, frame_id, profile, mask, stabilizer, waste=None, drop_zones=None):
+    """One vision step -> (detections, rejected). valid stays False until Step 07 calibration.
+
+    waste: optional WasteMatcher -> one automatic mode (color + Waste Card fused).
+    drop_zones: class_id -> zone id (config/waste_items.json); a class without a zone is rejected.
+    """
     if state != "OK":
         stabilizer.reset()
         return [], []
     rejected = []
     dets = detect_color_blocks(frame, profile["colors"], roi=mask, rejected=rejected,
                                **profile["params"])
+    for d in dets:
+        d.update({"detector": "lab_color", "class_id": COLOR_CLASS.get(d["label"], "unknown")})
+    if waste is not None:
+        wrej = []
+        wdets = waste.detect(frame, roi=mask, rejected=wrej)
+        for w in wdets + wrej:
+            if "quad_px" in w:
+                w.update({"label": w["item_id"], "bbox": _waste_box(w)})
+        dets, fused_rej = fuse(dets, wdets, wrej)
+        rejected += fused_rej + [w for w in wrej if "quad_px" in w]
+    if drop_zones is not None:
+        for d in [d for d in dets if d["class_id"] not in drop_zones]:
+            d["reason"] = "no_drop_zone"
+            rejected.append(d)
+            dets.remove(d)
     stabilizer.update(dets)
     for d in dets:
-        d.update({"frame_id": frame_id, "timestamp": ts, "detector": "lab_color",
-                  "class_id": COLOR_CLASS.get(d["label"], "unknown"), "valid": False,
-                  "reason": "not_calibrated"})
+        d.update({"frame_id": frame_id, "timestamp": ts, "valid": False, "reason": "not_calibrated",
+                  "drop_zone": (drop_zones or {}).get(d["class_id"])})
     return dets, rejected
+
+
+def select_target(dets, prev_track=None):
+    """One stable target per cycle, deterministic: keep the previous track while it stays stable,
+    else the stable detection with smallest (y, x) center. Provisional order until Step 07/08."""
+    stable = [d for d in dets if d.get("stable") and d.get("drop_zone")]
+    for d in stable:
+        if d["track_id"] == prev_track:
+            return d
+    return min(stable, key=lambda d: (d["center_px"][1], d["center_px"][0])) if stable else None

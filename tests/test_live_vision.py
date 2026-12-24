@@ -161,7 +161,7 @@ class CliTest(unittest.TestCase):
             save_workspace(ws, WS)
             out = io.StringIO()
             with redirect_stdout(out):
-                live_vision.main(["run", "--source", tmp, "--workspace", ws, "--no-display",
+                live_vision.main(["run", "--source", tmp, "--workspace", ws, "--no-display", "--color-only",
                                   "--log", os.path.join(tmp, "log.jsonl")])
             summary = json.loads(out.getvalue().strip().splitlines()[-1])
             self.assertEqual(summary["frames"], 4)
