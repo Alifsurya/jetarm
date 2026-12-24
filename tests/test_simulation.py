@@ -295,7 +295,7 @@ class VirtualCameraTest(unittest.TestCase):
 
 class SortingSourceTest(unittest.TestCase):  # SIM-04 without PyBullet
     def test_no_hardware_and_no_ground_truth_in_planning(self):
-        for f in ("simulation/sim_adapter.py", "simulation/sorting_sim.py"):
+        for f in ("simulation/sim_adapter.py", "simulation/sorting_sim.py", "simulation/app.py"):
             with open(os.path.join(ROOT, f), encoding="utf-8") as fh:
                 src = fh.read()
             for mod in ("rospy", "serial", "robot."):
@@ -393,6 +393,85 @@ class SortingSimTest(unittest.TestCase):
         self.assertIsNone(ctl.step("OK", dets, ss.vis.fid + 1))  # latched: no automatic retry
         self.assertEqual(len(ss.adapter.placed), 0)
         ss.adapter.reset()
+
+
+def _wait(cond, timeout):
+    import time
+    t = time.time()
+    while time.time() - t < timeout:
+        if cond():
+            return True
+        time.sleep(0.1)
+    return False
+
+
+@unittest.skipUnless(HAVE_PB, "pybullet not installed (laptop-only, requirements-sim.txt)")
+class SimGuiTest(unittest.TestCase):  # SIM-05: worker logic (thread mode), child process, Tk smoke
+    def test_worker_controls(self):
+        import time
+        from simulation.app import SimWorker
+        w = SimWorker(model.load_config(), out_dir=tempfile.mkdtemp()).start()
+        st = lambda: w.snapshot()[1].get("status", {})
+        try:
+            self.assertTrue(w.ready.wait(120))
+            self.assertIsNone(w.error)
+            self.assertTrue(_wait(lambda: "cam" in w.snapshot()[1] and "view3d" in w.snapshot()[1], 30))
+            w.send("speed", 4.0)
+            w.send("start")
+            self.assertTrue(_wait(lambda: st().get("controller", "").startswith("STOPPED"), 240))
+            s, stats = st(), w.snapshot()[1]["stats"]
+            res = [e for e in w.ctl.events if e["event"] == "result"]  # statistics = controller events
+            self.assertEqual((s["ok"], s["failed"]), (3, 0))
+            self.assertEqual(sum(v["ok"] for v in stats.values()), len(res))
+            self.assertEqual((stats["color_red"]["ok"], stats["food_waste"]["ok"]), (1, 2))
+            self.assertIn("no_valid_objects_left", s["controller"])
+            self.assertGreater(s["duration_s"], 0)
+            for n in ("banana_peel", "color_green"):  # banana_peel: back out of its zone (sorted in run 1)
+                w.send("add", n)
+            log = []
+            self.assertTrue(_wait(lambda: log.extend(w.drain_log()) or sum("Add " in l and " at [" in l for l in log) == 2, 30))
+            w.send("start")
+            self.assertTrue(_wait(lambda: w.ss.adapter.current is not None, 60))
+            time.sleep(0.5)
+            w.stop()  # during motion
+            self.assertTrue(_wait(lambda: st().get("controller", "").startswith("FAULT"), 10))
+            q1 = w.sim.joints(w.sim.arm)
+            time.sleep(1.5)
+            q2 = w.sim.joints(w.sim.arm)
+            self.assertLess(max(abs(a - b) for a, b in zip(q1, q2)), 0.02)  # no further motion
+            self.assertIsNone(w.ss.adapter.current)
+            w.send("start")
+            time.sleep(1)
+            self.assertTrue(st()["controller"].startswith("FAULT"))  # latched: Start refused
+            w.send("reset")
+            self.assertTrue(_wait(lambda: st().get("controller") == "IDLE", 30))
+            self.assertEqual((st()["ok"], st()["failed"]), (0, 0))
+            w.send("home")
+            self.assertTrue(_wait(lambda: log.extend(w.drain_log()) or any("Home: sim: at observe" in l for l in log), 30))
+            self.assertTrue(any("stop requested during" in l for l in log))  # aborted cycle logged
+        finally:
+            w.close()
+
+    def test_child_process_and_tk(self):
+        from simulation.app import App, SimProcess
+        try:
+            import tkinter as tk
+            root = tk.Tk()
+        except Exception as e:
+            self.skipTest("Tk not available: %s" % e)
+        w = SimProcess(model.load_config()).start()
+        try:
+            app = App(root, w)
+            ok = _wait(lambda: (root.update(), w.snapshot()[1].get("status") is not None)[1], 120)
+            self.assertTrue(ok)
+            root.update()
+            self.assertIn("SIMULATION", app.status.get())
+            self.assertEqual(len(app.tree.get_children()), 7)
+            app.close()
+        finally:
+            if w.proc.is_alive():
+                w.close()
+        self.assertFalse(w.proc.is_alive())
 
 
 if __name__ == "__main__":

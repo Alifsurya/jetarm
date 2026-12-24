@@ -1,4 +1,4 @@
-# 3D simulation (SIM-01 scene, SIM-03 virtual camera, SIM-04 automatic sorting; laptop only)
+# 3D simulation (SIM-01 scene, SIM-03 virtual camera, SIM-04 automatic sorting, SIM-05 operator GUI; laptop only)
 
 PyBullet scene of the JetArm work area for viewing and testing before physical work. **Simulation
 only**: no ROS, no serial, no servo, no physical robot adapter. Not installed or needed on the Jetson;
@@ -13,7 +13,8 @@ config), `requirements-sim.txt`, `tests/test_simulation.py`. Generated URDF, mes
 snapshots go to `output/simulation/` (gitignored). SIM-03: `simulation/camera_vision.py` (virtual camera ->
 existing OpenCV pipeline, no PyBullet import), `config/colors_sim3d.json` (SIM_ONLY LAB profile).
 SIM-04: `simulation/sim_adapter.py` (PyBullet pick-and-place adapter), `simulation/sorting_sim.py`
-(camera -> OpenCV -> controller -> adapter loop, sim operator, evaluation).
+(camera -> OpenCV -> controller -> adapter loop, sim operator, evaluation). SIM-05: `simulation/app.py`
+(operator GUI for the simulator).
 
 ## Run on Windows
 PyPI has no Windows wheel for PyBullet (checked 2026-12-24 for Python 3.8-3.14); `pip install`
@@ -231,6 +232,54 @@ the block in the neighbouring zone (zones ~62 mm apart) -> small release opening
 with the released body allowed only while opening and lifting; the `p.GUI` client dropped ("Not
 connected to physics server") after ~1300 steps called from the controller's adapter thread ->
 the GUI now uses `GUI_SERVER` + a `SHARED_MEMORY` client (3000 steps from a worker thread OK).
+
+## Operator GUI for the simulator (SIM-05)
+```
+conda activate jetarm-sim
+python simulate_3d.py --app
+```
+Audit first (2026-12-24): the existing `sorting_gui.py` (Step 11) is the physical/dry-run GUI for the
+Jetson (NoMachine): real camera + MockRobotAdapter, Tkinter, PPM images without Pillow. It is kept
+unchanged and still imports no PyBullet/`simulation` (tested). The simulator GUI is a separate
+module that reuses its `ppm()` and `CLASSES` and the SIM-01..04 code (scene, virtual camera,
+`SortingSim.begin/tick`, `SimRobotAdapter`, existing `SortingController`); PyBullet stays an optional
+laptop dependency (`requirements-sim.txt`), never needed on the Jetson.
+
+Layout: orange SIMULATION MODE banner; 3D view (TinyRenderer image of the scene, live joints and
+gripper while moving; perspective / top-down / front / side); virtual camera panel (bounding box,
+name, category, centre, world x/y, FPS, ROI); controls Start, Stop, Reset, Home, Add object (15
+objects or an unknown block into the first free of the 3 cells the camera sees whole), lighting
+(normal / dim / bright / shadow), speed 0.25-4x; status (controller state, robot phase, object in
+process, destination zone, vision pick xy, success / failed / rejected, sorting time, FPS, joints);
+per-class table (3 colours + 4 waste categories, ok / failed from the controller's result events);
+activity log (results with adapter failure detail, rejections, state reasons, stop requests,
+operator actions). Images follow the window size.
+
+Behaviour:
+- Opens IDLE with SIM-03 scene 0 (3 objects); nothing moves until Start.
+- Start: automatic sorting (SIM-04 loop) until `no_valid_objects_left`; Start again after adding
+  objects begins a new run (controller reset of the processed-position memory first). Start while
+  running is ignored; in FAULT it is refused.
+- Stop: sets the adapter halt flag at once (checked every physics step, from the GUI process via a
+  `multiprocessing.Event`), then the controller stops. A stop during a cycle aborts the motion where
+  it is (tested: joints change < 0.02 rad afterwards), records the cycle as failed
+  ("stop requested during <phase>") and latches FAULT until Reset. Software stop of the simulation,
+  not an emergency stop.
+- Reset (from STOPPED/FAULT): controller IDLE, statistics and sorting time cleared, the sim operator
+  moves a dropped object and the zones' objects to the bin and confirms the zones free, arm home.
+- Home (not while sorting): releases a held object and moves to the observe pose with collision checks.
+- The camera is only read in the observe pose, so during motion the camera panel shows the last scan.
+
+Responsiveness: PyBullet holds the Python GIL while rendering (~0.6 s per supersampled camera
+frame); with the simulator in a thread the Tk loop stalled up to 0.69 s. The GUI therefore runs
+`SimWorker` in a child process (`SimProcess`, spawn); measured Tk loop gaps <= 0.08 s while sorting.
+
+Tested (`tests/test_simulation.py` `SimGuiTest`): worker Start -> 3/3 sorted, per-class table equals the
+controller's result events, duration > 0; Add + Start, Stop during motion -> FAULT, no motion, Start
+refused, Reset -> IDLE with cleared statistics, Home ok, aborted cycle in the log; child process +
+Tk App open, status shows SIMULATION, 7 class rows, close ends the process. Scripted real window
+(Start pressed by script, 45 s): 3 objects sorted (color_red 1, food_waste 2), screenshot checked
+(banner, 3D arm moving, camera detections, status object/destination/phase, table, log).
 
 ## Limits
 - Pick and place uses a fixed constraint after a contact check, not a tuned friction grasp; IK,

@@ -125,11 +125,11 @@ class JetArmSim(object):
         c = self.cfg["cameras"][name]
         return c, p.computeViewMatrix(c["eye"], c["target"], c.get("up", [0, 0, 1]))
 
-    def camera(self, name):
-        """RGB (h, w, 3) uint8 from a SIM_ONLY viewpoint in VIEWS."""
+    def camera(self, name, size=None):
+        """RGB (h, w, 3) uint8 from a SIM_ONLY viewpoint in VIEWS (size overrides the config)."""
         import numpy as np
         c, view = self._view(name)
-        w, h = c["size"]
+        w, h = size or c["size"]
         proj = p.computeProjectionMatrixFOV(c["fov"], float(w) / h, 0.01, 3.0)
         img = p.getCameraImage(w, h, view, proj, renderer=p.ER_TINY_RENDERER, lightDirection=[0.4, -0.3, 1.0],
                                shadow=1, **self.k)[2]
@@ -175,20 +175,11 @@ class JetArmSim(object):
         self._extra = []
         specs = [copy.deepcopy(self.objects[n]) for n in names]
         specs += [{"name": "unknown_%d" % i, "size": s, "rgba": c} for i, (s, c) in enumerate(extra)]
-        rec, mk = self.areas["RECOGNITION"], self.areas["CALIBRATION_MARKER"]
-        pitch = max([s["size"] for s in specs] or [0]) + self.cfg["objects"]["gap"]
-        cells = []
-        for i in range(-3, 4):
-            for j in range(-3, 4):
-                xy = [rec["center"][0] + i * pitch, rec["center"][1] + j * pitch]
-                if (all(abs(xy[k] - rec["center"][k]) + pitch / 2 <= rec["size"][k] / 2 for k in (0, 1)) and
-                        any(abs(xy[k] - mk["center"][k]) >= pitch / 2 + mk["size"][k] / 2 for k in (0, 1))):
-                    cells.append((i * i + j * j, abs(i), xy))
-        cells.sort()
+        cells = self.cells(max([s["size"] for s in specs] or [0]) + self.cfg["objects"]["gap"])
         if len(specs) > len(cells):
             raise ValueError("%d objects, only %d cells in the recognition area" % (len(specs), len(cells)))
-        for s, c in zip(specs, cells):
-            s["xy"], s["placement"] = [round(v, 4) for v in c[2]], "recognition_area"
+        for s, xy in zip(specs, cells):
+            s["xy"], s["placement"] = xy, "recognition_area"
         y0 = model.map_rect(self.cfg)["size"][1] / 2 + 0.06
         for i, o in enumerate(o for n, o in self.objects.items() if n not in names):
             o["xy"], o["placement"] = [-0.15 + 0.05 * (i % 8), y0 + 0.05 * (i // 8)], "staging_off_map"
@@ -204,6 +195,49 @@ class JetArmSim(object):
             p.resetBasePositionAndOrientation(o["body"], [o["xy"][0], o["xy"][1], o["size"] / 2 + 0.001], [0, 0, 0, 1],
                                               **self.k)
         return specs
+
+    def cells(self, pitch):
+        """Grid cells (xy) around the recognition-area centre, closest first, marker cell skipped."""
+        rec, mk = self.areas["RECOGNITION"], self.areas["CALIBRATION_MARKER"]
+        cells = []
+        for i in range(-3, 4):
+            for j in range(-3, 4):
+                xy = [rec["center"][0] + i * pitch, rec["center"][1] + j * pitch]
+                if (all(abs(xy[k] - rec["center"][k]) + pitch / 2 <= rec["size"][k] / 2 for k in (0, 1)) and
+                        any(abs(xy[k] - mk["center"][k]) >= pitch / 2 + mk["size"][k] / 2 for k in (0, 1))):
+                    cells.append((i * i + j * j, abs(i), [round(v, 4) for v in xy]))
+        return [c[2] for c in sorted(cells)]
+
+    def add_object(self, name=None, n_cells=3):
+        """Operator adds an object (name from self.objects, None = unknown wooden block) to the first
+        free cell the virtual camera sees whole. Returns the cell xy or None (area full / already in)."""
+        o = self.cfg["objects"]
+        pitch = max(o["color_block_size"], o["card_block_size"]) + o["gap"]
+        bodies = [b["body"] for b in self.objects.values()] + self._extra
+        used = [p.getBasePositionAndOrientation(b, **self.k)[0][:2] for b in bodies]
+        rec = self.areas["RECOGNITION"]
+        if name is not None:  # refuse if it physically lies in the recognition area already
+            xy0 = p.getBasePositionAndOrientation(self.objects[name]["body"], **self.k)[0][:2]
+            if all(abs(xy0[k] - rec["center"][k]) <= rec["size"][k] / 2 for k in (0, 1)):
+                return None
+        for xy in self.cells(pitch)[:n_cells]:
+            if all(abs(xy[0] - u[0]) >= pitch / 2 or abs(xy[1] - u[1]) >= pitch / 2 for u in used):
+                break
+        else:
+            return None
+        if name is None:
+            size = o["card_block_size"]
+            half = [size / 2] * 3
+            vis = p.createVisualShape(p.GEOM_BOX, halfExtents=half, rgbaColor=[c / 255.0 for c in o["wood_rgb"]] + [1],
+                                      **self.k)
+            col = p.createCollisionShape(p.GEOM_BOX, halfExtents=half, **self.k)
+            self._extra.append(self._body(vis, [xy[0], xy[1], size / 2 + 0.001], col, 0.03))
+        else:
+            ob = self.objects[name]
+            ob.update(xy=xy, placement="recognition_area")
+            p.resetBasePositionAndOrientation(ob["body"], [xy[0], xy[1], ob["size"] / 2 + 0.001], [0, 0, 0, 1], **self.k)
+            p.resetBaseVelocity(ob["body"], [0, 0, 0], [0, 0, 0], **self.k)
+        return xy
 
     def ground_truth(self):
         """Evaluation only: name, class, item and xy of objects in the recognition area. Never an

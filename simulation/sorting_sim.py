@@ -47,71 +47,85 @@ class SortingSim(object):
         self.cal = controller_calibration(sim.cfg, view, proj, size)
         self.on_frame = None  # optional callback(frame, dets, rej, controller) for display
 
-    def _empty_zones(self, ctl):
-        """Sim operator: move objects the adapter released into full zones to the bin, confirm free."""
+    def _empty_zones(self, ctl, extra=()):
+        """Sim operator: move objects the adapter released into full zones (and extra bodies, e.g. one
+        dropped by a stop) to the bin, confirm the zones free."""
         import pybullet as p
         bx, by = self.sim.cfg["sorting"]["bin_xy"]
         n = 0
-        for zone, bodies in self.adapter.placed.items():
+        for zone, bodies in list(self.adapter.placed.items()) + [(None, list(extra))]:
             for b in bodies:
                 p.resetBasePositionAndOrientation(b, [bx - 0.05 * (self._binned // 6), by - 0.15 + 0.05 * (self._binned % 6),
                                                       0.03], [0, 0, 0, 1], **self.sim.k)
                 self._binned += 1
                 n += 1
-            ctl.set_zone(zone, "free")
+            if zone is not None:
+                ctl.set_zone(zone, "free")
         self.adapter.placed = {}
         self.sim.step(60)
         return n
 
     def run(self, names, extra=(), light="normal", positions_seed=None):
         """Place a scene, sort until no valid target is left (or FAULT / frame limit)."""
-        sc = self.sim.cfg["sorting"]
         names = list(names)
         if positions_seed is not None:
             random.Random(positions_seed).shuffle(names)  # different grid cells per run
         self.adapter.reset()
         self.sim.place(names, extra)
         self.sim.step(120)
-        self.vis.stab.reset()
-        self._binned = 0
-        ctl = SortingController(self.adapter, self.cal, mode="dry_run", timeout_s=sc["timeout_s"],
-                                log_path=self.log_path)
-        for z in ctl.occupancy:
-            ctl.set_zone(z, "free")  # operator: zones checked empty before the run
-        ctl.start()
-        t0, frames, idle, scored, verify = time.monotonic(), 0, 0, [], None
-        while ctl.state == "OBSERVE" and frames < sc["max_frames"]:
-            n_ev = len(ctl.events)
-            dets, rej, frame = self.vis.step(self.sim.jetarm_camera(light))
-            frames += 1
-            if verify is not None:  # first scan after a pick: the picked position must be empty
-                cls, c = verify
-                verify = None
-                scored[-1]["pick_cleared_by_vision"] = not any(
-                    d["class_id"] == cls and abs(d["center_px"][0] - c[0]) + abs(d["center_px"][1] - c[1]) < 20
-                    for d in dets)
-            res = ctl.step("OK", dets, self.vis.fid)
-            if self.on_frame:
-                self.on_frame(frame, dets, rej, ctl)
-            if res is not None:
-                scored.append(self._score(res))
-                verify = ctl.done[-1] if res["adapter_status"] == "ok" else None
-                self.vis.stab.reset()
-                idle = 0
-            elif any(e["event"] == "rejected" for e in ctl.events[n_ev:]):
-                idle = 0
-            else:
-                idle += 1
-            if idle >= sc["idle_frames"] and ctl.state == "OBSERVE":
-                if self.adapter.placed:
-                    self._empty_zones(ctl)
-                    idle = 0
-                else:
-                    ctl.stop("no_valid_objects_left")
+        ctl = self.begin()
+        while ctl.state == "OBSERVE" and self.frames < self.sim.cfg["sorting"]["max_frames"]:
+            self.tick(light)
         if ctl.state == "OBSERVE":
             ctl.stop("frame_limit")
         ctl.close()
-        return self._summary(ctl, scored, frames, time.monotonic() - t0, names, light)
+        return self._summary(ctl, self.scored, self.frames, time.monotonic() - self.t0, names, light)
+
+    def begin(self, ctl=None):
+        """New (or given) controller, zones confirmed empty, started; counters for tick()."""
+        self.vis.stab.reset()
+        self._binned = 0
+        if ctl is None:
+            ctl = SortingController(self.adapter, self.cal, mode="dry_run",
+                                    timeout_s=self.sim.cfg["sorting"]["timeout_s"], log_path=self.log_path)
+            for z in ctl.occupancy:
+                ctl.set_zone(z, "free")  # operator: zones checked empty before the run
+        ctl.start()
+        self.ctl, self.t0, self.frames, self.idle, self.scored, self.verify = ctl, time.monotonic(), 0, 0, [], None
+        return ctl
+
+    def tick(self, light="normal"):
+        """One scan + controller step (a whole pick and place if a target is chosen).
+        Returns (frame, dets, rej, result or None)."""
+        ctl = self.ctl
+        n_ev = len(ctl.events)
+        dets, rej, frame = self.vis.step(self.sim.jetarm_camera(light))
+        self.frames += 1
+        if self.verify is not None:  # first scan after a pick: the picked position must be empty
+            cls, c = self.verify
+            self.verify = None
+            self.scored[-1]["pick_cleared_by_vision"] = not any(
+                d["class_id"] == cls and abs(d["center_px"][0] - c[0]) + abs(d["center_px"][1] - c[1]) < 20
+                for d in dets)
+        res = ctl.step("OK", dets, self.vis.fid)
+        if self.on_frame:
+            self.on_frame(frame, dets, rej, ctl)
+        if res is not None:
+            self.scored.append(self._score(res))
+            self.verify = ctl.done[-1] if res["adapter_status"] == "ok" else None
+            self.vis.stab.reset()
+            self.idle = 0
+        elif any(e["event"] == "rejected" for e in ctl.events[n_ev:]):
+            self.idle = 0
+        else:
+            self.idle += 1
+        if self.idle >= self.sim.cfg["sorting"]["idle_frames"] and ctl.state == "OBSERVE":
+            if self.adapter.placed:
+                self._empty_zones(ctl)
+                self.idle = 0
+            else:
+                ctl.stop("no_valid_objects_left")
+        return frame, dets, rej, res
 
     # ------------------------------------------------------------ evaluation only (ground truth)
     def _score(self, res):

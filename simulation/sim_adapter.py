@@ -27,9 +27,13 @@ class SimRobotAdapter(object):
     simulation = True
 
     def __init__(self, sim, realtime=False):
+        """realtime: pace motion to the wall clock; speed: sim seconds per wall second (GUI slider);
+        on_step: optional callback after every physics step (GUI 3D view, throttled by the caller)."""
         self.sim, self.k, self.realtime = sim, sim.k, realtime
+        self.speed, self.on_step, self.current = 1.0, None, None
         self.c = sim.cfg["sorting"]
-        self.stop_flag = threading.Event()
+        self.stop_flag = threading.Event()  # controller stop(); cleared by the next pick_place
+        self.halt = threading.Event()       # GUI Stop: kept until the operator clears it (Start/Reset/Home)
         self.placed = {}            # zone_id -> bodies this adapter released there (for the sim operator)
         self.held = self.cst = self.released = None
         self.last = None            # summary of the last call (evaluation/log)
@@ -80,6 +84,29 @@ class SimRobotAdapter(object):
     # ------------------------------------------------------------ contract
     def pick_place(self, plan):
         self.stop_flag.clear()
+        self.current = plan
+        try:
+            return self._pick_place(plan)
+        finally:
+            self.current = None
+
+    def home(self):
+        """Release whatever is held (it drops) and move to the observe pose with collision checks.
+        Returns status, detail and the dropped body (None if nothing was held)."""
+        self.stop_flag.clear()
+        dropped = None
+        if self.cst is not None:
+            p.removeConstraint(self.cst, **self.k)
+            dropped, self.released, self.held, self.cst = self.held, self.held, None, None
+        try:
+            self._move(self.observe[0], self.observe[1], self.c["move_s"], "release")  # may brush a drop
+            return {"status": "ok", "detail": "sim: at observe pose", "dropped": dropped}
+        except _Abort as e:
+            return {"status": "failed", "detail": "sim: home %s" % e, "dropped": dropped}
+        finally:
+            self.phase, self.released = None, None
+
+    def _pick_place(self, plan):
         size = self.sim.cfg["objects"]["color_block_size" if plan["class_id"].startswith("color_")
                                        else "card_block_size"]  # class-level SIM_ONLY size, not the instance
         pick, place, c = plan["pick_pose_m"], plan["place_pose_m"], self.c
@@ -122,8 +149,10 @@ class SimRobotAdapter(object):
 
     def _tick(self):
         self.sim.step()
+        if self.on_step:
+            self.on_step()
         if self.realtime:  # pace to wall clock (Windows sleep granularity ~15 ms)
-            self.t_sim = getattr(self, "t_sim", 0.0) + 1.0 / 240
+            self.t_sim = getattr(self, "t_sim", 0.0) + 1.0 / 240 / self.speed
             if not hasattr(self, "t_wall"):
                 self.t_wall = time.time() - self.t_sim
             ahead = self.t_sim - (time.time() - self.t_wall)
@@ -136,7 +165,7 @@ class SimRobotAdapter(object):
         self.phase = phase
         q0, n = self.sim.joints(self.sim.arm), max(1, int(seconds * 240))
         for i in range(1, n + 1):
-            if self.stop_flag.is_set():
+            if self.stop_flag.is_set() or self.halt.is_set():
                 raise _Abort("stop requested")
             s = float(i) / n
             s = s * s * (3 - 2 * s)

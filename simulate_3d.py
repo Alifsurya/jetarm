@@ -5,6 +5,7 @@
   python simulate_3d.py --headless --snapshot output/simulation/views   # 4 PNG views, no window
   python simulate_3d.py --vision               # SIM-03: virtual wrist camera -> OpenCV, live window
   python simulate_3d.py --headless --eval-vision --vision-out output/simulation/vision   # all objects x 4 lights
+  python simulate_3d.py --app                  # SIM-05: operator GUI (3D view + camera + controls)
   python simulate_3d.py --sort                 # SIM-04: automatic sorting demo (PyBullet + OpenCV windows)
   python simulate_3d.py --headless --sort --report output/simulation/sort_report.json   # 6 scenes x 4 lights
 
@@ -149,6 +150,7 @@ def main(argv=None):
     ap.add_argument("--vision", action="store_true", help="SIM-03 live virtual camera + OpenCV (keys l/n/q)")
     ap.add_argument("--eval-vision", action="store_true", help="SIM-03: every object under 4 lighting presets, JSON")
     ap.add_argument("--vision-out", help="folder for annotated virtual-camera frames")
+    ap.add_argument("--app", action="store_true", help="SIM-05 operator GUI (3D view, camera, controls, stats)")
     ap.add_argument("--sort", action="store_true", help="SIM-04 automatic sorting: camera -> OpenCV -> controller -> sim adapter")
     ap.add_argument("--lights", default="normal,dim,bright,shadow", help="lighting presets for --sort")
     ap.add_argument("--report", help="JSON report path for --sort")
@@ -162,6 +164,9 @@ def main(argv=None):
         print("PyBullet not available (%s). Install laptop-only deps: python -m pip install -r requirements-sim.txt" % e)
         return 2
     import pybullet as p
+    if args.app:
+        from simulation.app import main as app_main
+        return app_main(cfg)
     sim = JetArmSim(cfg, gui=not args.headless)
     placed = sum(o["placement"] == "recognition_area" for o in sim.objects.values())
     print("robot: %s (camera %s) | objects: %d (%d in recognition area) | zones: %d | assets: %s"
