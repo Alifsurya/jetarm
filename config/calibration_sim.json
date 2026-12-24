@@ -1,0 +1,306 @@
+{
+  "_note": "SIMULATION fixture: synthetic camera, plane and zones for testing the math only. NOT JetArm values; mode=simulation can never pass the hardware gate.",
+  "mode": "simulation",
+  "calibration_id": "sim_cal_v1",
+  "camera_calibration_id": "sim_cam_v1",
+  "observation_pose_id": "sim_pose",
+  "map_id": "sim_map",
+  "workspace_id": "sim_ws",
+  "frame_size": [
+    640,
+    480
+  ],
+  "robot_frame_id": "sim_base",
+  "unit": "m",
+  "camera": {
+    "K": [
+      [
+        600.0,
+        0.0,
+        320.0
+      ],
+      [
+        0.0,
+        600.0,
+        240.0
+      ],
+      [
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "D": [
+      -0.12,
+      0.03,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "image_size": [
+      640,
+      480
+    ],
+    "rms_px": 0.0,
+    "board": "synthetic"
+  },
+  "plane": {
+    "description": "synthetic plane z=0",
+    "z_m": 0.0
+  },
+  "calibration_points": [
+    {
+      "px": [
+        450.76,
+        353.531
+      ],
+      "xy_m": [
+        0.17,
+        -0.08
+      ]
+    },
+    {
+      "px": [
+        427.666,
+        146.52
+      ],
+      "xy_m": [
+        0.33,
+        -0.08
+      ]
+    },
+    {
+      "px": [
+        212.334,
+        146.52
+      ],
+      "xy_m": [
+        0.33,
+        0.08
+      ]
+    },
+    {
+      "px": [
+        189.24,
+        353.531
+      ],
+      "xy_m": [
+        0.17,
+        0.08
+      ]
+    },
+    {
+      "px": [
+        320.0,
+        240.0
+      ],
+      "xy_m": [
+        0.25,
+        0.0
+      ]
+    },
+    {
+      "px": [
+        382.477,
+        294.245
+      ],
+      "xy_m": [
+        0.21,
+        -0.04
+      ]
+    }
+  ],
+  "validation_points": [
+    {
+      "px": [
+        249.246,
+        190.855
+      ],
+      "xy_m": [
+        0.29,
+        0.05
+      ]
+    },
+    {
+      "px": [
+        271.936,
+        323.462
+      ],
+      "xy_m": [
+        0.19,
+        0.03
+      ]
+    },
+    {
+      "px": [
+        361.486,
+        167.96
+      ],
+      "xy_m": [
+        0.31,
+        -0.03
+      ]
+    }
+  ],
+  "homography": [
+    [
+      -1.2091063323474333e-10,
+      -0.0006944443039313767,
+      0.4907427209011443
+    ],
+    [
+      -0.000870927195128007,
+      2.332912411253528e-10,
+      0.2786966859396171
+    ],
+    [
+      -1.1715507668367969e-09,
+      0.0012346024484527671,
+      0.9999999999999999
+    ]
+  ],
+  "residuals": {
+    "calibration": {
+      "n": 6,
+      "mean_mm": 0.0,
+      "max_mm": 0.0
+    },
+    "validation": {
+      "n": 3,
+      "mean_mm": 0.0,
+      "max_mm": 0.0
+    }
+  },
+  "tolerance_mm": 2.0,
+  "boundary_margin_m": 0.01,
+  "recognition_polygon_m": [
+    [
+      0.15,
+      -0.1
+    ],
+    [
+      0.35,
+      -0.1
+    ],
+    [
+      0.35,
+      0.1
+    ],
+    [
+      0.15,
+      0.1
+    ]
+  ],
+  "keepout_polygons_m": [
+    [
+      [
+        0.24,
+        -0.01
+      ],
+      [
+        0.26,
+        -0.01
+      ],
+      [
+        0.26,
+        0.01
+      ],
+      [
+        0.24,
+        0.01
+      ]
+    ]
+  ],
+  "drop_zones": [
+    {
+      "zone_id": "DROP_COLOR_RED",
+      "class_id": "color_red",
+      "printed_label": "sim",
+      "pose_xyz_m": [
+        0.0,
+        0.2,
+        0.0
+      ],
+      "verified": true
+    },
+    {
+      "zone_id": "DROP_COLOR_GREEN",
+      "class_id": "color_green",
+      "printed_label": "sim",
+      "pose_xyz_m": [
+        -0.05,
+        0.2,
+        0.0
+      ],
+      "verified": true
+    },
+    {
+      "zone_id": "DROP_COLOR_BLUE",
+      "class_id": "color_blue",
+      "printed_label": "sim",
+      "pose_xyz_m": [
+        -0.1,
+        0.2,
+        0.0
+      ],
+      "verified": true
+    },
+    {
+      "zone_id": "DROP_WASTE_FOOD",
+      "class_id": "food_waste",
+      "printed_label": "sim",
+      "pose_xyz_m": [
+        0.0,
+        -0.2,
+        0.0
+      ],
+      "verified": true
+    },
+    {
+      "zone_id": "DROP_WASTE_RESIDUAL",
+      "class_id": "residual_waste",
+      "printed_label": "sim",
+      "pose_xyz_m": [
+        0.05,
+        -0.2,
+        0.0
+      ],
+      "verified": true
+    },
+    {
+      "zone_id": "DROP_WASTE_HAZARDOUS",
+      "class_id": "hazardous_waste",
+      "printed_label": "sim",
+      "pose_xyz_m": [
+        -0.05,
+        -0.2,
+        0.0
+      ],
+      "verified": true
+    },
+    {
+      "zone_id": "DROP_WASTE_RECYCLABLE",
+      "class_id": "recyclable_waste",
+      "printed_label": "sim",
+      "pose_xyz_m": [
+        -0.1,
+        -0.2,
+        0.0
+      ],
+      "verified": true
+    }
+  ],
+  "sim_truth": {
+    "rvec": [
+      1.9296166009253721,
+      -1.9296166009253721,
+      0.5124375463946217
+    ],
+    "tvec": [
+      -0.0,
+      0.2170607855311148,
+      0.279078152825719
+    ]
+  },
+  "live_ready": false
+}

@@ -1,0 +1,83 @@
+{
+  "_note": "HARDWARE template. Fill only values measured on the real JetArm map in the lab; leave null otherwise. live_ready is computed by calibrate_workspace.py check, never set by hand. Red/green printed labels on the official map are swapped (KNOWLEDGE K3): record the physically confirmed label per zone.",
+  "mode": "hardware",
+  "calibration_id": null,
+  "camera_calibration_id": null,
+  "observation_pose_id": null,
+  "map_id": null,
+  "workspace_id": null,
+  "frame_size": null,
+  "robot_frame_id": null,
+  "unit": "m",
+  "camera": {
+    "K": null,
+    "D": null,
+    "image_size": null,
+    "rms_px": null,
+    "board": null
+  },
+  "plane": {
+    "description": null,
+    "z_m": null
+  },
+  "calibration_points": [],
+  "validation_points": [],
+  "homography": null,
+  "residuals": null,
+  "tolerance_mm": null,
+  "boundary_margin_m": null,
+  "recognition_polygon_m": null,
+  "keepout_polygons_m": [],
+  "drop_zones": [
+    {
+      "zone_id": "DROP_COLOR_RED",
+      "class_id": "color_red",
+      "printed_label": null,
+      "pose_xyz_m": null,
+      "verified": false
+    },
+    {
+      "zone_id": "DROP_COLOR_GREEN",
+      "class_id": "color_green",
+      "printed_label": null,
+      "pose_xyz_m": null,
+      "verified": false
+    },
+    {
+      "zone_id": "DROP_COLOR_BLUE",
+      "class_id": "color_blue",
+      "printed_label": null,
+      "pose_xyz_m": null,
+      "verified": false
+    },
+    {
+      "zone_id": "DROP_WASTE_FOOD",
+      "class_id": "food_waste",
+      "printed_label": null,
+      "pose_xyz_m": null,
+      "verified": false
+    },
+    {
+      "zone_id": "DROP_WASTE_RESIDUAL",
+      "class_id": "residual_waste",
+      "printed_label": null,
+      "pose_xyz_m": null,
+      "verified": false
+    },
+    {
+      "zone_id": "DROP_WASTE_HAZARDOUS",
+      "class_id": "hazardous_waste",
+      "printed_label": null,
+      "pose_xyz_m": null,
+      "verified": false
+    },
+    {
+      "zone_id": "DROP_WASTE_RECYCLABLE",
+      "class_id": "recyclable_waste",
+      "printed_label": null,
+      "pose_xyz_m": null,
+      "verified": false
+    }
+  ],
+  "live_ready": false
+}
