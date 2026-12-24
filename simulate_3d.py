@@ -5,6 +5,8 @@
   python simulate_3d.py --headless --snapshot output/simulation/views   # 4 PNG views, no window
   python simulate_3d.py --vision               # SIM-03: virtual wrist camera -> OpenCV, live window
   python simulate_3d.py --headless --eval-vision --vision-out output/simulation/vision   # all objects x 4 lights
+  python simulate_3d.py --sort                 # SIM-04: automatic sorting demo (PyBullet + OpenCV windows)
+  python simulate_3d.py --headless --sort --report output/simulation/sort_report.json   # 6 scenes x 4 lights
 
 APPROXIMATE_MODEL robot and SIM_ONLY sizes (see docs/simulation.md). No ROS, no servo, no hardware.
 """
@@ -73,6 +75,52 @@ def vision_demo(sim, args):
         cv2.destroyAllWindows()
 
 
+def sort_main(sim, args):
+    """SIM-04: every scene under each preset; GUI shows the arm moving and the annotated camera."""
+    import json
+    import cv2
+    from simulation import camera_vision as cvn
+    from simulation import sorting_sim
+    ss = sorting_sim.SortingSim(sim, realtime=not args.headless, log_path=args.sort_log)
+    state = {"light": None}
+
+    def show(frame, dets, rej, ctl):
+        img = cvn.draw(frame, dets, rej, ss.vis.ws, ss.vis.fps, state["light"])
+        c = ctl.counts
+        text = "%s %s | ok %d rejected %d faults %d" % (ctl.state, ctl.reason or "", c["simulated_ok"], c["rejected"],
+                                                         c["faults"])
+        cv2.putText(img, text, (6, img.shape[0] - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 3)
+        cv2.putText(img, text, (6, img.shape[0] - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 1)
+        if args.vision_out:
+            if not os.path.isdir(args.vision_out):
+                os.makedirs(args.vision_out)
+            cv2.imwrite(os.path.join(args.vision_out, "sort_live.png"), img)
+        if not args.headless:
+            cv2.imshow("JetArm virtual camera - SIMULATION ONLY (sorting)", img)
+            cv2.waitKey(1)
+    ss.on_frame = show
+    lights = [l for l in args.lights.split(",") if l]
+    orig = ss.run
+
+    def run(names, extra=(), light="normal", positions_seed=None):
+        state["light"] = light
+        r = orig(names, extra, light, positions_seed)
+        print("%-7s %-55s ok %d/%d correct %d failed %d | %s %s | %.1f s" % (
+            light, ",".join(r["objects"]) + ("+%d unknown" % len(extra) if extra else ""), r["sorted_ok"],
+            len(r["objects"]), r["correct_zone"], r["failed"], r["final_state"], r["reason"], r["duration_s"]))
+        return r
+    ss.run = run
+    rep = sorting_sim.evaluate(ss, lights)
+    print(json.dumps(rep["total"]))
+    if args.report:
+        with open(args.report, "w", encoding="utf-8") as f:
+            json.dump(rep, f, indent=1)
+        print("report", args.report)
+    if not args.headless:
+        cv2.destroyAllWindows()
+    return 0
+
+
 def vision_main(sim, args):
     import json
     from simulation import camera_vision as cvn
@@ -82,6 +130,8 @@ def vision_main(sim, args):
     if args.vision:
         vision_demo(sim, args)
         return 0
+    if args.sort:
+        return sort_main(sim, args)
     vis = cvn.setup(sim)
     print("sim calibration residuals (mm):", {k: {"cal": c["residual_cal"], "val": c["residual_val"]}
                                              for k, c in vis.cal.items()})
@@ -99,6 +149,10 @@ def main(argv=None):
     ap.add_argument("--vision", action="store_true", help="SIM-03 live virtual camera + OpenCV (keys l/n/q)")
     ap.add_argument("--eval-vision", action="store_true", help="SIM-03: every object under 4 lighting presets, JSON")
     ap.add_argument("--vision-out", help="folder for annotated virtual-camera frames")
+    ap.add_argument("--sort", action="store_true", help="SIM-04 automatic sorting: camera -> OpenCV -> controller -> sim adapter")
+    ap.add_argument("--lights", default="normal,dim,bright,shadow", help="lighting presets for --sort")
+    ap.add_argument("--report", help="JSON report path for --sort")
+    ap.add_argument("--sort-log", help="controller JSONL event log for --sort")
     ap.add_argument("--fit-colors", help="write the SIM_ONLY LAB profile for the virtual camera to this path")
     args = ap.parse_args(argv)
     cfg = model.load_config(args.config)
@@ -113,7 +167,7 @@ def main(argv=None):
     print("robot: %s (camera %s) | objects: %d (%d in recognition area) | zones: %d | assets: %s"
           % (sim.model_status, cfg["robot"].get("camera_variant"), len(sim.objects), placed, len(sim.zones),
              {k: v for k, v in sim.assets.items() if not k.endswith("_texture")}))
-    if args.vision or args.eval_vision or args.fit_colors:
+    if args.vision or args.eval_vision or args.fit_colors or args.sort:
         try:
             return vision_main(sim, args)
         finally:

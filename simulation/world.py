@@ -14,7 +14,12 @@ class JetArmSim(object):
     def __init__(self, cfg, gui=False, out_dir=None):
         self.cfg, self.gui = cfg, gui
         self.out_dir = out_dir or model._abs(cfg["out_dir"])
-        self.cid = p.connect(p.GUI if gui else p.DIRECT)
+        self.server = None
+        if gui:  # GUI server + shared-memory client: the p.GUI client drops when called from the
+            self.server = p.connect(p.GUI_SERVER)  # controller's adapter thread (seen 2026-12-24)
+            self.cid = p.connect(p.SHARED_MEMORY)
+        else:
+            self.cid = p.connect(p.DIRECT)
         self.k = dict(physicsClientId=self.cid)
         p.setGravity(0, 0, -9.81, **self.k)
         if gui:
@@ -225,5 +230,6 @@ class JetArmSim(object):
         p.resetDebugVisualizerCamera(dist, yaw, max(pitch, -89.9), c["target"], **self.k)
 
     def close(self):
-        if p.isConnected(self.cid):
-            p.disconnect(self.cid)
+        for c in (self.cid, self.server):
+            if c is not None and p.isConnected(c):
+                p.disconnect(c)

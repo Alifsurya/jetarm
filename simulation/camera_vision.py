@@ -51,23 +51,23 @@ def workspace(cfg, view, proj, size):
                                                                      _corners(ar["CALIBRATION_MARKER"], 0.0)))}]}
 
 
-def calibration(cfg, view, proj, size):
-    """Per-detector homography px -> world xy on the plane of that block's top face, fitted with
-    the existing vision.calibration code from map points (recognition-area + marker corners);
-    validated on independent points (area edge midpoints, centre)."""
+def fit_plane(cfg, view, proj, size, z):
+    """Homography px -> world xy on plane z with the existing vision.calibration code, from map points
+    (recognition-area + marker corners); validated on independent points (edge midpoints, inner)."""
     ar = model.areas(cfg)
     rec = ar["RECOGNITION"]
     (cx, cy), (sx, sy) = rec["center"], rec["size"]
-    out = {}
-    for det, z in cfg["vision"]["plane_z_m"].items():
-        cal_xyz = _corners(rec, z) + _corners(ar["CALIBRATION_MARKER"], z)
-        val_xyz = [[cx + sx / 2, cy, z], [cx, cy - sy / 2, z], [cx - sx / 4, cy + sy / 4, z]]
-        pts = lambda xyz: [{"px": [float(a) for a in px], "xy_m": q[:2]}
-                           for px, q in zip(project(view, proj, size, xyz), xyz)]
-        cal, val = pts(cal_xyz), pts(val_xyz)
-        H = fit_homography(cal)
-        out[det] = {"H": H, "plane_z_m": z, "residual_cal": residuals_mm(H, cal), "residual_val": residuals_mm(H, val)}
-    return out
+    cal_xyz = _corners(rec, z) + _corners(ar["CALIBRATION_MARKER"], z)
+    val_xyz = [[cx + sx / 2, cy, z], [cx, cy - sy / 2, z], [cx - sx / 4, cy + sy / 4, z]]
+    pts = lambda xyz: [{"px": [float(a) for a in px], "xy_m": q[:2]} for px, q in zip(project(view, proj, size, xyz), xyz)]
+    cal, val = pts(cal_xyz), pts(val_xyz)
+    H = fit_homography(cal)
+    return {"H": H, "plane_z_m": z, "residual_cal": residuals_mm(H, cal), "residual_val": residuals_mm(H, val)}
+
+
+def calibration(cfg, view, proj, size):
+    """Per-detector homography on the plane of that block's top face (vision.plane_z_m)."""
+    return {det: fit_plane(cfg, view, proj, size, z) for det, z in cfg["vision"]["plane_z_m"].items()}
 
 
 class VirtualVision(object):

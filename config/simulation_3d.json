@@ -12,7 +12,8 @@
     "_camera_note": "photos show 2 variants on the wrist above the gripper: 'monocular' (USB camera on black bracket) or 'depth' (bar camera). Owner unit not confirmed.",
     "arm_joints": ["joint1", "joint2", "joint3", "joint4", "joint5"],
     "gripper_joints": ["r_joint", "l_joint"],
-    "gripper_open_m": [0.014, 0.014],
+    "gripper_open_m": [0.03, 0.03],
+    "_gripper_note": "SIM_ONLY finger travel widened in SIM-04 so the 40 mm card block fits (was 0.014)",
     "approx": {
       "status": "SIM_ONLY (estimated from photos, scale from base box width)",
       "base_box": [0.12, 0.05],
@@ -25,7 +26,7 @@
       "servo": [0.024, 0.032, 0.040],
       "gripper_len": 0.05,
       "joint_limits_rad": [[-2.09, 2.09], [-1.57, 1.57], [-2.0, 2.0], [-1.9, 1.9], [-2.09, 2.09]],
-      "finger_travel_m": 0.014,
+      "finger_travel_m": 0.03,
       "colors": {"green": [0.30, 0.80, 0.28, 1], "black": [0.07, 0.07, 0.08, 1], "silver": [0.78, 0.78, 0.80, 1],
                  "dark": [0.02, 0.02, 0.02, 1], "board": [0.10, 0.30, 0.15, 1]}
     },
@@ -96,6 +97,20 @@
         "shadow": {"direction": [-0.6, 0.9, 0.5], "ambient": 0.45, "diffuse": 0.6, "specular": 0.05, "shadow": 1}
       }
     }
+  },
+  "sorting": {
+    "status": "SIM_ONLY SIM-04 pick-and-place parameters for the APPROXIMATE_MODEL; not JetArm motion values",
+    "plane_z_m": 0.035,
+    "_plane_note": "controller homography plane (to_target has one plane): between color (30 mm) and card (40 mm) block tops",
+    "boundary_margin_m": 0.0,
+    "fingertip_z_m": 0.008, "grasp_depth_m": 0.024, "approach_dz_m": 0.05, "release_gap_m": 0.004,
+    "finger_clear_m": 0.008, "release_clear_m": 0.003, "max_tilt_deg": 70,
+    "move_s": 1.0, "slow_s": 0.6, "settle_steps": 30, "close_steps": 120, "release_steps": 120,
+    "joint_tol_rad": 0.06, "hold_force_n": 50,
+    "timeout_s": 60, "idle_frames": 8, "max_frames": 400,
+    "bin_xy": [-0.25, 0.0],
+    "_bin_note": "sim operator empties a full drop zone by moving its objects here (behind the robot, off the map)",
+    "seed": 3
   },
   "vision": {
     "status": "SIM_ONLY virtual calibration; never written to config/calibration_*.json or used by hardware",

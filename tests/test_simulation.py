@@ -293,5 +293,107 @@ class VirtualCameraTest(unittest.TestCase):
             self.assertEqual(os.path.getmtime(os.path.join(ROOT, g)), t)
 
 
+class SortingSourceTest(unittest.TestCase):  # SIM-04 without PyBullet
+    def test_no_hardware_and_no_ground_truth_in_planning(self):
+        for f in ("simulation/sim_adapter.py", "simulation/sorting_sim.py"):
+            with open(os.path.join(ROOT, f), encoding="utf-8") as fh:
+                src = fh.read()
+            for mod in ("rospy", "serial", "robot."):
+                self.assertNotIn("import " + mod, src)
+        with open(os.path.join(ROOT, "simulation", "sorting_sim.py"), encoding="utf-8") as fh:
+            src = fh.read()
+        run = src[src.index("    def run("):src.index("    # ---")]
+        for banned in ("ground_truth", "getBasePosition", ".objects"):
+            self.assertNotIn(banned, run)  # targets come from vision only; GT only in _score/_summary
+        with open(os.path.join(ROOT, "simulation", "sim_adapter.py"), encoding="utf-8") as fh:
+            src = fh.read()
+        self.assertNotIn(".objects", src)
+        self.assertNotIn("ground_truth", src)
+
+
+@unittest.skipUnless(HAVE_PB, "pybullet not installed (laptop-only, requirements-sim.txt)")
+class SortingSimTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from simulation import sorting_sim
+        from simulation.world import JetArmSim
+        cls.d = tempfile.mkdtemp()
+        cls.sim = JetArmSim(model.load_config(), gui=False, out_dir=cls.d)
+        cls.ss = sorting_sim.SortingSim(cls.sim)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.sim.close()
+        shutil.rmtree(cls.d)
+
+    def test_e2e_mixed_scene(self):  # colour block + 2 cards of the same zone (food): zone full -> emptied
+        r = self.ss.run(["banana_peel", "broken_bones", "color_red"], light="dim", positions_seed=13)
+        self.assertEqual((r["final_state"], r["reason"]), ("STOPPED", "no_valid_objects_left"))
+        self.assertEqual((r["sorted_ok"], r["correct_zone"], r["failed"], r["cleared_by_vision"]), (3, 3, 0, 3))
+        self.assertGreaterEqual(r["rejected"].get("zone_occupied", 0), 1)
+        self.assertEqual(sorted(s["true"] for s in r["results"]), ["banana_peel", "broken_bones", "color_red"])
+        self.assertEqual((r["counts"]["simulated_ok"], r["counts"]["verified_ok"]), (3, 0))
+        self.assertEqual(r["known_left"], [])
+
+    def test_unknown_objects_left_untouched(self):
+        r = self.ss.run([], [tuple(b) for b in self.sim.cfg["vision"]["unknown_blocks"]])
+        self.assertEqual((r["sorted_ok"], r["unknown_left"], r["reason"]), (0, 2, "no_valid_objects_left"))
+
+    def test_adapter_contract_and_live_refused(self):
+        from sorting.controller import SortingController
+        a = self.ss.adapter
+        self.assertEqual((a.verified, a.simulation), (False, True))
+        with self.assertRaises(RuntimeError):
+            SortingController(a, self.ss.cal, mode="live", runtime=((480, 640, 3), {}))
+
+    def test_unreachable_collision_and_outside_area(self):
+        from vision.calibration import to_target
+        from simulation import camera_vision as cv
+        a, sim = self.ss.adapter, self.sim
+        a.reset()
+        q0 = sim.joints(sim.arm)
+        plan = {"class_id": "color_red", "zone_id": "DROP_COLOR_RED", "pick_pose_m": [0.6, 0.0, 0.035],
+                "place_pose_m": [0.064, 0.228, 0.0]}
+        res = a.pick_place(plan)
+        self.assertEqual(res["status"], "failed")
+        self.assertIn("unreachable", res["detail"])
+        self.assertEqual(sim.joints(sim.arm), q0)  # refused before any motion
+        sim.place(["color_red"])
+        sim.step(60)
+        xy = sim.objects["color_red"]["xy"]  # test fixture: aim the fingers onto the block's top
+        res = a.pick_place(dict(plan, pick_pose_m=[xy[0], xy[1] + 0.02, 0.035]))
+        self.assertEqual(res["status"], "failed")
+        self.assertIn("collision", res["detail"])
+        a.reset()
+        view, proj, size = sim.jetarm_view()
+        px = cv.project(view, proj, size, [[0.3, 0.0, 0.035]])[0]  # in view, beyond the recognition area
+        t = to_target({"class_id": "color_red", "center_px": [float(v) for v in px]}, self.ss.cal)
+        self.assertEqual(t["reject_reason"], "outside_recognition_area")
+
+    def test_grasp_failure_faults_without_retry(self):
+        import pybullet as p
+        from sorting.controller import SortingController
+        ss, sim = self.ss, self.sim
+        ss.adapter.reset()
+        sim.place(["color_green"])
+        sim.step(60)
+        ss.vis.stab.reset()
+        for _ in range(3):
+            dets, _, _ = ss.vis.step(sim.jetarm_camera())
+        self.assertTrue(any(d["stable"] for d in dets))
+        p.resetBasePositionAndOrientation(sim.objects["color_green"]["body"], [-0.25, 0.3, 0.03], [0, 0, 0, 1],
+                                          **sim.k)  # object knocked away after detection
+        ctl = SortingController(ss.adapter, ss.cal, mode="dry_run", timeout_s=60)
+        for z in ctl.occupancy:
+            ctl.set_zone(z, "free")
+        ctl.start()
+        res = ctl.step("OK", dets, ss.vis.fid)
+        self.assertEqual((res["adapter_status"], ctl.state, ctl.reason), ("failed", "FAULT", "adapter_failed"))
+        self.assertIn("grasp failed", ss.adapter.last["detail"])
+        self.assertIsNone(ctl.step("OK", dets, ss.vis.fid + 1))  # latched: no automatic retry
+        self.assertEqual(len(ss.adapter.placed), 0)
+        ss.adapter.reset()
+
+
 if __name__ == "__main__":
     unittest.main()
