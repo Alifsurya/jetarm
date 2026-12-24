@@ -1,0 +1,130 @@
+{
+  "meta": {
+    "profile_id": "public_cc_by_v1",
+    "status": "EXPLORATORY_PUBLIC_NOT_JETARM",
+    "source": "dataset_color_block (Roboflow CC BY 4.0), not JetArm camera; polygon GT; holdout every 3rd",
+    "created": "2026-12-24T15:26:27.272490",
+    "percentiles": [
+      1.0,
+      99.0
+    ],
+    "fit_images": [
+      "block_01.jpg",
+      "block_02.jpg",
+      "block_04.jpg",
+      "block_05.jpg",
+      "block_08.jpg",
+      "block_09.jpg",
+      "block_11.jpg",
+      "block_12.jpg",
+      "block_14.jpg",
+      "block_15.jpg",
+      "block_17.jpg",
+      "block_18.jpg"
+    ],
+    "holdout_images": [
+      "block_03.jpg",
+      "block_07.jpg",
+      "block_10.jpg",
+      "block_13.jpg",
+      "block_16.jpg",
+      "block_19.jpg"
+    ],
+    "pixel_stats": {
+      "biru": {
+        "pixels": 560544,
+        "median": [
+          126,
+          136,
+          80
+        ]
+      },
+      "hijau": {
+        "pixels": 352072,
+        "median": [
+          99,
+          99,
+          143
+        ]
+      },
+      "merah": {
+        "pixels": 381779,
+        "median": [
+          106,
+          189,
+          169
+        ]
+      }
+    },
+    "class_map": {
+      "0": "biru",
+      "1": "hijau",
+      "2": "merah"
+    }
+  },
+  "params": {
+    "min_area": 500,
+    "max_area": 0,
+    "kernel": 3,
+    "approx_eps": 0.03,
+    "min_vertices": 4,
+    "max_vertices": 6,
+    "min_solidity": 0.8,
+    "min_extent": 0.6,
+    "max_aspect": 2.0,
+    "max_color_overlap": 0.5
+  },
+  "colors": {
+    "biru": {
+      "lower": [
+        32,
+        121,
+        59
+      ],
+      "upper": [
+        179,
+        166,
+        122
+      ],
+      "bgr": [
+        255,
+        0,
+        0
+      ]
+    },
+    "hijau": {
+      "lower": [
+        41,
+        72,
+        125
+      ],
+      "upper": [
+        196,
+        122,
+        164
+      ],
+      "bgr": [
+        0,
+        255,
+        0
+      ]
+    },
+    "merah": {
+      "lower": [
+        57,
+        134,
+        130
+      ],
+      "upper": [
+        185,
+        200,
+        196
+      ],
+      "bgr": [
+        0,
+        0,
+        255
+      ]
+    }
+  }
+}

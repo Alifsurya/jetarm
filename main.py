@@ -6,14 +6,13 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from vision.color_detector import annotate, detect_color_blocks
+from vision.color_detector import annotate, detect_color_blocks, load_profile
 
 ROOT = Path(__file__).resolve().parent
 
 
-def load_colors():
-    with (ROOT / "config" / "colors.json").open(encoding="utf-8") as file:
-        return json.load(file)
+def load_colors(path=None):
+    return load_profile(str(path or ROOT / "config" / "colors.json"))["colors"]
 
 
 def demo_image():
@@ -28,9 +27,11 @@ def demo_image():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", help="Lokasi gambar balok asli; tanpa opsi gunakan demo.")
-    parser.add_argument("--min-area", type=float, default=500)
+    parser.add_argument("--colors", default=str(ROOT / "config" / "colors.json"),
+                        help="Profil LAB (default: profil demo sintetis, belum dikalibrasi)")
+    parser.add_argument("--min-area", type=float, help="Timpa min_area dari profil")
     args = parser.parse_args()
-    if args.min_area <= 0:
+    if args.min_area is not None and args.min_area <= 0:
         parser.error("--min-area harus positif")
     if args.image:
         frame = cv2.imread(args.image)
@@ -39,8 +40,13 @@ def main():
     else:
         frame = demo_image()
 
-    colors = load_colors()
-    detections = detect_color_blocks(frame, colors, args.min_area)
+    profile = load_profile(args.colors)
+    colors = profile["colors"]
+    params = dict(profile["params"])
+    if args.min_area is not None:
+        params["min_area"] = args.min_area
+    rejected = []
+    detections = detect_color_blocks(frame, colors, rejected=rejected, **params)
     folder = ROOT / "output"
     folder.mkdir(exist_ok=True)
     target = folder / "hasil_deteksi.png"
@@ -51,6 +57,7 @@ def main():
 
     print("Jumlah objek terdeteksi:", len(detections))
     print(json.dumps(detections, indent=2, ensure_ascii=False))
+    print("Kandidat ditolak:", [(r["label"], r["reason"]) for r in rejected])
     print("Hasil gambar:", str(target))
 
 
