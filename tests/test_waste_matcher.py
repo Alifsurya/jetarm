@@ -98,6 +98,43 @@ class WasteMatcherTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             WasteMatcher(CARDS, CFG["classes"], min_ncc_typo=0.5)
 
+    def test_preprocess_modes(self):
+        img, _ = render("plate", seed=3, scenario="dim")
+        for mode in ("equalize", "none"):
+            m = WasteMatcher(CARDS, CFG["classes"], preprocess=mode)
+            self.assertEqual([d["item_id"] for d in m.detect(img)], ["plate"], mode)
+        with self.assertRaises(ValueError):
+            WasteMatcher(CARDS, CFG["classes"], preprocess="sharpen")
+
+
+class TuneLogicTest(unittest.TestCase):
+    def test_split_disjoint(self):
+        import tempfile
+        import waste_recognition as wr
+        d = tempfile.mkdtemp()
+        with open(os.path.join(d, "manifest.csv"), "w", encoding="utf-8") as f:
+            f.write("image_id,item_id\n" + "".join("i%d,x\n" % i for i in range(20)))
+        tune = {r["image_id"] for r in wr.load_rows(d, "tune")}
+        ev = {r["image_id"] for r in wr.load_rows(d, "eval")}
+        self.assertEqual(len(tune), 4)
+        self.assertEqual(len(ev), 16)
+        self.assertFalse(tune & ev)
+
+    def test_sweep_rejects_unknown_and_ambiguous(self):
+        import waste_recognition as wr
+        c = lambda item, inl, ncc, margin, agree=True: {"item": item, "inl": inl, "geo_ok": True,
+                                                       "ncc": ncc, "margin": margin, "agree": agree}
+        raw = [("known", "a", [c("a", 40, 0.8, 0.4)]), ("known", "b", [c("b", 30, 0.6, 0.3)]),
+               ("unknown", "a", [c("b", 14, 0.25, 0.02)]), ("negative", None, [c("a", 9, 0.2, 0.01)]),
+               ("unknown", "b", [c("a", 30, 0.5, 0.1, agree=False)])]  # ORB/NCC disagree
+        res = wr.sweep(raw, "orb_ncc")
+        self.assertTrue(res["safe"])
+        self.assertEqual(res["counts"]["correct"], 2)
+        t = res["params"]
+        self.assertTrue(0.25 < t[1] <= 0.6 and t[2] <= 0.3)
+        self.assertFalse(wr.passes(raw[4][2][0], "orb_ncc", *t))
+        self.assertFalse(wr.sweep(raw, "orb")["safe"])  # ORB alone accepts the disagreeing unknown
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,7 +1,7 @@
 """Classical Waste Card recognition: ORB + RANSAC homography, rectify, template NCC verify.
 
 Pipeline per frame (BGR uint8):
-  1. preprocess: gray + CLAHE (local contrast; reduces dim/bright/shadow effects)
+  1. preprocess: gray + CLAHE (default; or equalize/none) for lighting changes
   2. ORB keypoints inside the ROI mask, matched to each of the 12 card templates (ratio test)
   3. RANSAC homography template->frame per template; geometric checks on the projected quad
      (convex, area, side ratio) handle rotation, scale and perspective
@@ -18,18 +18,21 @@ import time
 import cv2
 import numpy as np
 
+# Thresholds from `waste_recognition.py tune` on the synthetic tune split (Step 05, 2026-12-24);
+# provisional until real JetArm validation.
 DEFAULTS = {
     "nfeatures": 1500,      # frame ORB budget
     "ratio": 0.8,           # Lowe ratio test
-    "min_inliers": 12,      # RANSAC inliers for a candidate
+    "min_inliers": 10,      # RANSAC inliers for a candidate
     "ransac_px": 5.0,
-    "min_ncc": 0.45,        # rectified-card correlation with the best template
-    "min_margin": 0.08,     # best minus second-best NCC (ambiguity)
+    "min_ncc": 0.30,        # rectified-card correlation with the best template
+    "min_margin": 0.12,     # best minus second-best NCC (ambiguity)
     "min_side_px": 40,
     "max_side_ratio": 3.0,  # longest/shortest quad side (perspective sanity)
     "max_cards": 3,
     "top_k": 4,             # only the templates with most ratio-test matches get RANSAC
     "ransac_iters": 500,
+    "preprocess": "clahe",  # clahe | equalize | none
 }
 
 
@@ -42,9 +45,15 @@ def merge_params(params):
     return p
 
 
-def preprocess(img):
+def preprocess(img, mode="clahe"):
     gray = img if img.ndim == 2 else cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    return cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
+    if mode == "clahe":
+        return cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
+    if mode == "equalize":
+        return cv2.equalizeHist(gray)
+    if mode == "none":
+        return gray
+    raise ValueError("unknown preprocess mode %s" % mode)
 
 
 def _orb(n):
@@ -64,7 +73,7 @@ class WasteMatcher(object):
         torb = _orb(500)
         self.templates = []
         for c in self.classes:
-            g = preprocess(cards[c["item_id"]])
+            g = preprocess(cards[c["item_id"]], self.p["preprocess"])
             kp, des = torb.detectAndCompute(g, None)
             if des is None or len(kp) < self.p["min_inliers"]:
                 raise ValueError("template %s has too few features" % c["item_id"])
@@ -113,7 +122,7 @@ class WasteMatcher(object):
     def _ncc(self, gray, H):
         s = self.side
         rect = cv2.warpPerspective(gray, np.linalg.inv(H), (s, s))
-        rect = preprocess(rect)
+        rect = preprocess(rect, self.p["preprocess"])  # gray is the raw frame: preprocess once
         return [float(cv2.matchTemplate(rect, t["gray"], cv2.TM_CCOEFF_NORMED)[0, 0])
                 for t in self.templates]
 
@@ -129,7 +138,8 @@ class WasteMatcher(object):
         if roi is not None and roi.shape != frame.shape[:2]:
             raise ValueError("ROI mask size differs from frame")
         inner = None if roi is None else cv2.erode(roi, np.ones((5, 5), np.uint8))
-        gray = preprocess(frame)
+        raw = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        gray = preprocess(raw, self.p["preprocess"])
         kp, des = self.orb.detectAndCompute(gray, roi)
         dets = []
         used = np.zeros(len(kp), bool)
@@ -146,7 +156,7 @@ class WasteMatcher(object):
                 cand = self._record(quad, H, n, self.templates[i]["cls"])
                 reason = self._quad_reason(quad, frame.shape, inner)
                 if reason is None:
-                    scores = self._ncc(gray, H)
+                    scores = self._ncc(raw, H)
                     order = np.argsort(scores)[::-1]
                     best, second = scores[order[0]], scores[order[1]] if len(order) > 1 else -1.0
                     cand.update({"ncc": round(best, 3), "ncc_margin": round(best - second, 3),

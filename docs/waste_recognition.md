@@ -16,8 +16,20 @@
    `bbox_xyxy_px`, `center_px` (projected card center), `inliers`, `ncc`, `ncc_margin`, `infer_ms`,
    `bbox_semantics=card_face`, `valid=False` (not actionable before Step 07). Up to `max_cards`.
 
-Scores are not probabilities and not comparable with a YOLO confidence. Defaults were set on a
-synthetic dev subset; re-tune on real validation before any decision (Step 05B).
+Scores are not probabilities. Defaults (min_inliers 10, min_ncc 0.30, min_margin 0.12, CLAHE)
+come from `tune` on the synthetic tune split; re-tune on real JetArm validation (Step 05B).
+
+## Method choice (Step 05, synthetic, laptop)
+- Splits by manifest row: tune = idx % 5 == 0 (720), eval = rest (2,880). `tune` never reads eval rows.
+- `tune` sweeps preprocessing (clahe / equalize / none / clahe+800 features) and thresholds for
+  ORB-only vs ORB+NCC; a config is "safe" only with 0 wrong, 0 leave-one-out unknown and 0 negative
+  false accepts; picks the centre of the best safe plateau.
+- Chosen: ORB + homography + rectified NCC with CLAHE. ORB-only matched recall on tune but only one
+  safe grid point (thin margin); equalizeHist lost ~half the cards; no-preprocess was ~8 ms faster
+  with slightly lower recall. Brute-force template matching without ORB (exploratory, 24 images,
+  3 scales x 12 rotations, half resolution): 17/24 top-1, ~0.9 s/frame on the laptop: unsuitable
+  for Jetson Nano and it cannot handle perspective or reject unknowns.
+
 
 ## Commands
 ```
@@ -33,6 +45,13 @@ python waste_recognition.py eval --dataset waste_dataset_synth_v1 --every 1 --ne
     --json output/waste_eval_full3600.json --csv output/waste_eval_full3600.csv
 python waste_recognition.py eval --dataset waste_dataset_synth_v1 --every 1 --only-item marker --exclude-item marker
 ```
+Tuning and split evaluation:
+```
+python waste_recognition.py tune --dataset waste_dataset_synth_v1 --negatives dataset_color_block/images --json output/waste_tune.json
+python waste_recognition.py eval --dataset waste_dataset_synth_v1 --split eval --every 1 --loo \
+    --negatives dataset_jetarm/merah --negatives dataset_jetarm/hijau --negatives dataset_jetarm/biru --json output/waste_eval_split_tuned.json
+```
+`--loo` re-runs each image without its own template (unknown test); `--params` overrides matcher params.
 `--exclude-item` drops that template; its images then count as expected `unknown`.
 Dev subset used for tuning: `--offset 0`; reported test subset: `--offset 5` (disjoint rows).
 

@@ -1,8 +1,12 @@
 """Step 04 classical Waste Card recognition CLI (ORB + homography + rectified NCC).
 
   run   --source <image|folder> [--workspace ws.json] [--out dir]  -> JSON lines (+ overlays)
-  eval  --dataset waste_dataset_synth_v1 [--every 10 --offset 5] [--exclude-item X]
-        [--negatives dir ...] [--json report.json]
+  eval  --dataset waste_dataset_synth_v1 [--split eval] [--loo] [--params '{"min_ncc":0.5}']
+        [--every 10 --offset 5] [--exclude-item X] [--negatives dir ...] [--json report.json]
+  tune  --dataset waste_dataset_synth_v1 --negatives dir  -> threshold/preprocess sweep on split=tune
+
+Splits (manifest row index): tune = every 5th row (idx % 5 == 0), eval = the rest. Tune never
+reads eval rows.
 
 Synthetic evaluation is a pipeline sanity check only: same artwork as the templates, not
 JetArm camera accuracy. Real-camera evaluation is PENDING_HARDWARE.
@@ -28,7 +32,9 @@ def build_matcher(config, sheet=None, exclude=(), params=None):
     cfg = wd.load_config(config)
     img, _ = wd.load_sheet(sheet or cfg["source"]["default_path"], cfg)
     cards = {k: v for k, v in wd.crop_cards(img, cfg).items() if k not in exclude}
-    return WasteMatcher(cards, cfg["classes"], **(params or {})), cfg
+    m = WasteMatcher(cards, cfg["classes"], **(params or {}))
+    m.cards = cards
+    return m, cfg
 
 
 def list_images(src):
@@ -77,10 +83,38 @@ def iou(a, b):
     return inter / union if union > 0 else 0.0
 
 
-def evaluate(m, cfg, dataset, every=10, offset=0, exclude=(), negatives=(), only_item=None, rows_out=None):
+def load_rows(dataset, split="all", every=1, offset=0, only_item=None):
+    with open(os.path.join(dataset, "manifest.csv"), encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    if split != "all":
+        rows = [r for i, r in enumerate(rows) if (i % 5 == 0) == (split == "tune")]
+    return [r for r in rows[offset::every] if only_item in (None, r["item_id"])]
+
+
+def loo_matchers(m, cards, cfg):
+    """One matcher per item with that item's template removed (unknown-card test)."""
+    return {c["item_id"]: WasteMatcher({k: v for k, v in cards.items() if k != c["item_id"]},
+                                       cfg["classes"], **m.p) for c in cfg["classes"]}
+
+
+def per_class(confusion, items):
+    out = {}
+    for it in items:
+        tp = confusion.get((it, it), 0)
+        pred = sum(v for (g, p), v in confusion.items() if p == it)
+        gt = sum(v for (g, p), v in confusion.items() if g == it)
+        out[it] = {"precision": round(tp / float(pred), 4) if pred else None,
+                   "recall": round(tp / float(gt), 4) if gt else None, "n": gt}
+    return out
+
+
+def evaluate(m, cfg, dataset, every=10, offset=0, exclude=(), negatives=(), only_item=None, rows_out=None,
+             split="all", loo=None):
     cat = {c["item_id"]: c["category"] for c in cfg["classes"]}
-    rows = list(csv.DictReader(open(os.path.join(dataset, "manifest.csv"), encoding="utf-8")))
-    rows = [r for r in rows[offset::every] if only_item in (None, r["item_id"])]
+    rows = load_rows(dataset, split, every, offset, only_item)
+    items = [c["item_id"] for c in cfg["classes"]]
+    full_conf = collections.Counter()  # (gt, pred or "reject") over known images
+    loo_fa = collections.Counter()
     out = collections.Counter()
     by_light = collections.defaultdict(collections.Counter)
     by_item = collections.defaultdict(collections.Counter)
@@ -92,6 +126,10 @@ def evaluate(m, cfg, dataset, every=10, offset=0, exclude=(), negatives=(), only
         dets = m.detect(img, rejected=rej)
         ms.append((dets or rej)[0]["infer_ms"])
         unknown_gt = r["item_id"] in exclude
+        if not unknown_gt:
+            full_conf[(r["item_id"], dets[0]["item_id"] if dets else "reject")] += 1
+        if loo is not None and loo[r["item_id"]].detect(img):
+            loo_fa[r["item_id"]] += 1
         if not dets:
             res = "reject_ok" if unknown_gt else "reject"
             reasons[rej[0]["reason"]] += 1
@@ -126,11 +164,14 @@ def evaluate(m, cfg, dataset, every=10, offset=0, exclude=(), negatives=(), only
                 continue
             dets = m.detect(img, rejected=[])
             neg["false_accept" if dets else "reject_ok"] += 1
+    cat_conf = collections.Counter()
+    for (g, p), v in full_conf.items():
+        cat_conf[(cat[g], cat.get(p, "reject"))] += v
     known = sum(v for k, v in out.items() if k in ("correct", "wrong", "wrong_category_ok", "reject"))
     accepted = out["correct"] + out["wrong"] + out["wrong_category_ok"]
     return {
         "data_kind": "synthetic (same artwork as templates; NOT JetArm camera accuracy)",
-        "dataset": dataset, "every": every, "offset": offset, "excluded_items": list(exclude),
+        "dataset": dataset, "split": split, "every": every, "offset": offset, "excluded_items": list(exclude),
         "only_item": only_item,
         "params": m.p, "images": len(rows), "counts": dict(out),
         "item_accuracy_known": round(out["correct"] / float(known), 4) if known else None,
@@ -141,6 +182,11 @@ def evaluate(m, cfg, dataset, every=10, offset=0, exclude=(), negatives=(), only
         "by_lighting": {k: dict(v) for k, v in sorted(by_light.items())},
         "by_item": {k: dict(v) for k, v in sorted(by_item.items())},
         "confusion_errors": {"%s->%s" % k: v for k, v in confusion.items() if k[0] != k[1]},
+        "per_item": per_class(full_conf, items),
+        "per_category": per_class(cat_conf, sorted(set(cat.values()))),
+        "confusion_category": {"%s->%s" % k: v for k, v in sorted(cat_conf.items())},
+        "loo_unknown": None if loo is None else {"images": len(rows), "false_accepts": sum(loo_fa.values()),
+                                                 "by_item": dict(loo_fa)},
         "bbox_iou_mean": round(float(np.mean(ious)), 3) if ious else None,
         "center_err_px_p95": round(float(np.percentile(cerr, 95)), 2) if cerr else None,
         "infer_ms_p50": round(float(np.percentile(ms, 50)), 1) if ms else None,
@@ -150,10 +196,12 @@ def evaluate(m, cfg, dataset, every=10, offset=0, exclude=(), negatives=(), only
 
 
 def cmd_eval(args):
-    m, cfg = build_matcher(args.config, args.sheet, exclude=args.exclude_item)
+    m, cfg = build_matcher(args.config, args.sheet, exclude=args.exclude_item,
+                           params=json.loads(args.params) if args.params else None)
     rows = [] if args.csv else None
+    loo = loo_matchers(m, m.cards, cfg) if args.loo else None
     rep = evaluate(m, cfg, args.dataset, args.every, args.offset, args.exclude_item, args.negatives,
-                   args.only_item, rows)
+                   args.only_item, rows, args.split, loo)
     if args.csv:
         with open(args.csv, "w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=list(rows[0]) if rows else ["image_id"])
@@ -165,6 +213,96 @@ def cmd_eval(args):
     if args.json:
         with open(args.json, "w", encoding="utf-8") as f:
             f.write(text + "\n")
+
+
+# ---------------------------------------------------------------- tuning (split=tune only)
+RAW = {"min_inliers": 8, "min_ncc": -1.0, "min_margin": -1.0, "max_cards": 12}
+VARIANTS = [{"preprocess": "clahe"}, {"preprocess": "equalize"}, {"preprocess": "none"},
+            {"preprocess": "clahe", "nfeatures": 800}]
+GRID_INL = (8, 10, 12, 15, 20, 25)
+GRID_NCC = tuple(round(0.30 + 0.05 * i, 2) for i in range(9))  # 0.30..0.70
+GRID_MARGIN = (0.0, 0.04, 0.08, 0.12, 0.16, 0.20)
+
+
+def raw_candidates(m, img):
+    """All candidates of one frame (permissive matcher), strongest first, + infer_ms."""
+    rej = []
+    dets = m.detect(img, rejected=rej)
+    cs = sorted((c for c in dets + rej if c.get("inliers")), key=lambda c: -c["inliers"])
+    return [{"item": c["item_id"], "inl": c["inliers"], "geo_ok": c.get("ncc") is not None,
+             "ncc": c.get("ncc", -9.0), "margin": c.get("ncc_margin", -9.0),
+             "agree": c.get("ncc_item") == c["item_id"]} for c in cs], (dets or rej)[0]["infer_ms"]
+
+
+def passes(c, method, t_inl, t_ncc=None, t_margin=None):
+    if not c["geo_ok"] or c["inl"] < t_inl:
+        return False
+    return method == "orb" or (c["ncc"] >= t_ncc and c["margin"] >= t_margin and c["agree"])
+
+
+def score_config(raw, method, t):
+    res = collections.Counter()
+    for kind, gt, cands in raw:
+        acc = [c for c in cands if passes(c, method, *t)]
+        if kind == "known":
+            res["reject" if not acc else ("correct" if acc[0]["item"] == gt else "wrong")] += 1
+        else:
+            res[kind + "_fa" if acc else kind + "_ok"] += 1
+    return res
+
+
+def sweep(raw, method):
+    grid = ([(i,) for i in GRID_INL] if method == "orb" else
+            [(i, n, g) for i in GRID_INL for n in GRID_NCC for g in GRID_MARGIN])
+    scored = [(t, score_config(raw, method, t)) for t in grid]
+    safe = [(t, r) for t, r in scored if r["wrong"] == 0 and r["unknown_fa"] == 0 and r["negative_fa"] == 0]
+    if not safe:
+        best = max(scored, key=lambda x: x[1]["correct"] - 10 * (x[1]["wrong"] + x[1]["unknown_fa"]
+                                                                  + x[1]["negative_fa"]))
+        return {"safe": False, "params": best[0], "counts": dict(best[1])}
+    top = max(r["correct"] for _, r in safe)
+    ties = [t for t, r in safe if r["correct"] == top]
+    # centre of the best plateau (per-parameter median), not its edge
+    med = [float(np.median([t[k] for t in ties])) for k in range(len(ties[0]))]
+    span = [max(g) - min(g) or 1.0 for g in ([GRID_INL, GRID_NCC, GRID_MARGIN][:len(med)])]
+    pick = min(ties, key=lambda t: sum(abs(t[k] - med[k]) / span[k] for k in range(len(t))))
+    return {"safe": True, "params": pick, "counts": dict(dict(safe)[pick]), "plateau_size": len(ties)}
+
+
+def cmd_tune(args):
+    rows = load_rows(args.dataset, "tune", args.every)
+    report = {"data_kind": "synthetic tune split (idx % 5 == 0); same artwork as templates",
+              "images": len(rows), "variants": []}
+    for v in VARIANTS:
+        m, cfg = build_matcher(args.config, args.sheet, params=dict(RAW, **v))
+        loo = loo_matchers(m, m.cards, cfg)
+        raw, ms = [], []
+        for r in rows:
+            img = cv2.imread(os.path.join(args.dataset, r["relative_path"]))
+            cands, t = raw_candidates(m, img)
+            raw.append(("known", r["item_id"], cands))
+            ms.append(t)
+            raw.append(("unknown", r["item_id"], raw_candidates(loo[r["item_id"]], img)[0]))
+        for folder in args.negatives:
+            for path in list_images(folder):
+                img = cv2.imread(path)
+                if img is not None:
+                    raw.append(("negative", None, raw_candidates(m, img)[0]))
+        entry = {"variant": v, "infer_ms_p50": round(float(np.percentile(ms, 50)), 1),
+                 "infer_ms_p95": round(float(np.percentile(ms, 95)), 1)}
+        for method in ("orb", "orb_ncc"):
+            entry[method] = sweep(raw, method)
+        report["variants"].append(entry)
+        print(json.dumps(entry))
+    ok = [(e, e["orb_ncc"]) for e in report["variants"] if e["orb_ncc"]["safe"]]
+    if ok:
+        e, s = max(ok, key=lambda x: (x[1]["counts"]["correct"], -x[0]["infer_ms_p95"]))
+        i, n, g = s["params"]
+        report["recommended"] = dict(e["variant"], min_inliers=i, min_ncc=n, min_margin=g)
+    print(json.dumps({"recommended": report.get("recommended")}))
+    if args.json:
+        with open(args.json, "w", encoding="utf-8") as f:
+            f.write(json.dumps(report, indent=2) + "\n")
 
 
 def main(argv=None):
@@ -186,11 +324,21 @@ def main(argv=None):
     e.add_argument("--only-item", help="evaluate only images of this item_id")
     e.add_argument("--csv", help="write per-image predictions here")
     e.add_argument("--json", help="write report here")
+    e.add_argument("--split", choices=("all", "tune", "eval"), default="all")
+    e.add_argument("--loo", action="store_true", help="also run each image without its own template")
+    e.add_argument("--params", help="JSON matcher params, e.g. from tune 'recommended'")
+    t = sub.add_parser("tune")
+    t.add_argument("--dataset", required=True)
+    t.add_argument("--every", type=int, default=1)
+    t.add_argument("--negatives", action="append", default=[], help="folder of images without cards")
+    t.add_argument("--json", help="write report here")
     args = ap.parse_args(argv)
     if args.cmd == "run":
         cmd_run(args)
     elif args.cmd == "eval":
         cmd_eval(args)
+    elif args.cmd == "tune":
+        cmd_tune(args)
     else:
         ap.print_help()
         return 2
