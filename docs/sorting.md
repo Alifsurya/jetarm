@@ -28,3 +28,15 @@ enforce its own timeout/stop (software Stop is not an emergency stop).
 ```
 python sort_dry_run.py --source <video|folder|camera> --free-zones all --log output/sort_dry_run.jsonl
 ```
+
+## Operator GUI (Step 11)
+`python sorting_gui.py --source 0 [--workspace config/workspace_<id>.json]` (Tkinter + OpenCV; no
+Pillow: frames go to Tk as PPM). Opens IDLE; nothing runs until Start. Shows camera state + FPS,
+controller state/reason, calibration id/mode, per-object class, pixel center and plane pose
+(synthetic unless a validated hardware calibration), counters per 7 classes split into
+`simulated` and `verified` (mock is always 0 verified), activity/error log, zone checkboxes
+(operator confirms empty zones), Start/Stop/Reset, Export CSV (SortResult fields). Banner:
+DRY-RUN (SIMULATION); the Hardware button is disabled until Step 09/10 are verified. Stop is a
+software stop, not an emergency stop; NoMachine is access only, not a safety mechanism.
+`SortingSession` holds the loop without Tk (tested headless). Jetson: check `python3 -c "import
+tkinter"` first; installing python3-tk needs owner approval.
