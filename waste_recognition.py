@@ -77,10 +77,10 @@ def iou(a, b):
     return inter / union if union > 0 else 0.0
 
 
-def evaluate(m, cfg, dataset, every=10, offset=0, exclude=(), negatives=()):
+def evaluate(m, cfg, dataset, every=10, offset=0, exclude=(), negatives=(), only_item=None, rows_out=None):
     cat = {c["item_id"]: c["category"] for c in cfg["classes"]}
     rows = list(csv.DictReader(open(os.path.join(dataset, "manifest.csv"), encoding="utf-8")))
-    rows = rows[offset::every]
+    rows = [r for r in rows[offset::every] if only_item in (None, r["item_id"])]
     out = collections.Counter()
     by_light = collections.defaultdict(collections.Counter)
     by_item = collections.defaultdict(collections.Counter)
@@ -109,6 +109,13 @@ def evaluate(m, cfg, dataset, every=10, offset=0, exclude=(), negatives=()):
             else:
                 res = "wrong_category_ok" if cat[d["item_id"]] == r["category_id"] else "wrong"
         out[res] += 1
+        if rows_out is not None:
+            d = (dets or rej)[0]
+            rows_out.append({"image_id": r["image_id"], "item_gt": r["item_id"], "lighting": r["lighting"],
+                             "result": res, "pred_item": dets[0]["item_id"] if dets else "",
+                             "reason": "" if dets else d.get("reason"), "ncc": d.get("ncc"),
+                             "ncc_margin": d.get("ncc_margin"), "inliers": d.get("inliers"),
+                             "infer_ms": d["infer_ms"]})
         by_light[r["lighting"]][res] += 1
         by_item[r["item_id"]][res] += 1
     neg = collections.Counter()
@@ -124,6 +131,7 @@ def evaluate(m, cfg, dataset, every=10, offset=0, exclude=(), negatives=()):
     return {
         "data_kind": "synthetic (same artwork as templates; NOT JetArm camera accuracy)",
         "dataset": dataset, "every": every, "offset": offset, "excluded_items": list(exclude),
+        "only_item": only_item,
         "params": m.p, "images": len(rows), "counts": dict(out),
         "item_accuracy_known": round(out["correct"] / float(known), 4) if known else None,
         "item_precision_accepted": round(out["correct"] / float(accepted), 4) if accepted else None,
@@ -143,7 +151,14 @@ def evaluate(m, cfg, dataset, every=10, offset=0, exclude=(), negatives=()):
 
 def cmd_eval(args):
     m, cfg = build_matcher(args.config, args.sheet, exclude=args.exclude_item)
-    rep = evaluate(m, cfg, args.dataset, args.every, args.offset, args.exclude_item, args.negatives)
+    rows = [] if args.csv else None
+    rep = evaluate(m, cfg, args.dataset, args.every, args.offset, args.exclude_item, args.negatives,
+                   args.only_item, rows)
+    if args.csv:
+        with open(args.csv, "w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=list(rows[0]) if rows else ["image_id"])
+            w.writeheader()
+            w.writerows(rows)
     rep["host_note"] = "laptop timing; Jetson Nano latency not measured"
     text = json.dumps(rep, indent=2)
     print(text)
@@ -168,6 +183,8 @@ def main(argv=None):
     e.add_argument("--exclude-item", action="append", default=[],
                    help="drop this template; its images must be rejected (unknown test)")
     e.add_argument("--negatives", action="append", default=[], help="folder of images without cards")
+    e.add_argument("--only-item", help="evaluate only images of this item_id")
+    e.add_argument("--csv", help="write per-image predictions here")
     e.add_argument("--json", help="write report here")
     args = ap.parse_args(argv)
     if args.cmd == "run":

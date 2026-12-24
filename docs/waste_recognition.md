@@ -1,6 +1,6 @@
-# Waste Card recognition — classical baseline (Step 04)
+# Waste Card recognition — classical OpenCV (Step 04)
 
-`vision/waste_matcher.py` + `waste_recognition.py`. No YOLOv5, no training.
+`vision/waste_matcher.py` + `waste_recognition.py`. Project method (scope 24 Dec 2026); YOLOv5 not mandatory, no training.
 
 ## Pipeline
 1. Templates: 12 crops from the official sheet (`config/waste_items.json`, sha256 checked), 150 px.
@@ -26,6 +26,12 @@ python waste_recognition.py eval --dataset waste_dataset_synth_v1 --every 10 --o
     --negatives dataset_jetarm/merah --negatives dataset_jetarm/hijau \
     --negatives dataset_jetarm/biru --negatives dataset_color_block/images --json output/waste_eval_test.json
 python waste_recognition.py eval --dataset waste_dataset_synth_v1 --every 10 --offset 5 --exclude-item marker
+```
+Full synthetic evaluation (all 3,600) with per-image CSV, and unknown leave-one-out per item:
+```
+python waste_recognition.py eval --dataset waste_dataset_synth_v1 --every 1 --negatives ... \
+    --json output/waste_eval_full3600.json --csv output/waste_eval_full3600.csv
+python waste_recognition.py eval --dataset waste_dataset_synth_v1 --every 1 --only-item marker --exclude-item marker
 ```
 `--exclude-item` drops that template; its images then count as expected `unknown`.
 Dev subset used for tuning: `--offset 0`; reported test subset: `--offset 5` (disjoint rows).
