@@ -3,3 +3,7 @@ __pycache__/
 .venv/
 output/
 .env
+
+# local vendor asset and generated datasets (not committed)
+vendor_reference/
+waste_dataset*/

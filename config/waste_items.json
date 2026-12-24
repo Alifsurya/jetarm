@@ -1,0 +1,47 @@
+{
+  "_note": "Single source of truth for Waste Card classes (JETARM_TASKS 2.2, KNOWLEDGE K4). YOLO ids are this project's mapping, not a vendor model index. Crops [x, y, w, h] are measured from the black grid lines of the official sheet; status must be set by the owner after reviewing the contact sheet.",
+  "source": {
+    "source_id": "hiwonder_waste_card_sheet_07",
+    "url": "https://wiki.hiwonder.com/projects/JetArm/en/jetarm-orin-nano/assets/07.DyjqFYlz.webp",
+    "default_path": "vendor_reference/waste_cards_sheet.webp",
+    "sha256": "5970c642cba4574a7d280f77e87afc2fa81723ba0cbc3ff103c0675c6895047c",
+    "size_wh": [658, 495],
+    "license": "Hiwonder vendor asset; usage rights not confirmed for redistribution. Keep local, do not commit or publish.",
+    "crop_method": "grid lines via dark-pixel row/column projection (>85% dark), cells between lines; RGBA flattened over white (card text is stored in alpha); each crop resized to card_norm_px square",
+    "crop_status": "APPROVED"
+  },
+  "bbox_semantics": "card_face",
+  "classes": [
+    {"id": 0,  "item_id": "banana_peel",           "category": "food_waste",       "sheet": "L R1 C1", "crop": [8, 16, 144, 152]},
+    {"id": 1,  "item_id": "broken_bones",          "category": "food_waste",       "sheet": "L R1 C2", "crop": [168, 16, 152, 152]},
+    {"id": 2,  "item_id": "cigarette_end",         "category": "residual_waste",   "sheet": "L R2 C1", "crop": [8, 184, 144, 144]},
+    {"id": 3,  "item_id": "disposable_chopsticks", "category": "residual_waste",   "sheet": "L R2 C2", "crop": [168, 184, 152, 144]},
+    {"id": 4,  "item_id": "oral_liquid_bottle",    "category": "hazardous_waste",  "sheet": "L R3 C1", "crop": [8, 344, 144, 144]},
+    {"id": 5,  "item_id": "toothbrush",            "category": "recyclable_waste", "sheet": "L R3 C2", "crop": [168, 344, 152, 144]},
+    {"id": 6,  "item_id": "ketchup",               "category": "food_waste",       "sheet": "R R1 C1", "crop": [344, 16, 144, 152]},
+    {"id": 7,  "item_id": "plate",                 "category": "residual_waste",   "sheet": "R R1 C2", "crop": [504, 16, 152, 152]},
+    {"id": 8,  "item_id": "storage_battery",       "category": "hazardous_waste",  "sheet": "R R2 C1", "crop": [344, 184, 144, 144]},
+    {"id": 9,  "item_id": "marker",                "category": "hazardous_waste",  "sheet": "R R2 C2", "crop": [504, 184, 152, 144]},
+    {"id": 10, "item_id": "umbrella",              "category": "recyclable_waste", "sheet": "R R3 C1", "crop": [344, 344, 144, 144]},
+    {"id": 11, "item_id": "plastic_bottle",        "category": "recyclable_waste", "sheet": "R R3 C2", "crop": [504, 344, 152, 144]}
+  ],
+  "drop_zones": {
+    "color_red": "DROP_COLOR_RED",
+    "color_green": "DROP_COLOR_GREEN",
+    "color_blue": "DROP_COLOR_BLUE",
+    "food_waste": "DROP_WASTE_FOOD",
+    "residual_waste": "DROP_WASTE_RESIDUAL",
+    "hazardous_waste": "DROP_WASTE_HAZARDOUS",
+    "recyclable_waste": "DROP_WASTE_RECYCLABLE"
+  },
+  "render": {
+    "image_size": 640,
+    "card_norm_px": 150,
+    "card_side_px": [110, 200],
+    "perspective_jitter": 0.06,
+    "margin_px": 6,
+    "min_bbox_px": 48,
+    "background": "synthetic_nonmap",
+    "scenario_ratio": {"normal": 2, "dim": 2, "bright": 1, "shadow": 1}
+  }
+}
