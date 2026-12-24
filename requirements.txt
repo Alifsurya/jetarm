@@ -1,0 +1,11 @@
+# Dependency aktual kode di repo ini (hasil scan import, 2026-12-24). Sengaja TANPA pin versi:
+# laptop (Python 3.13 / cv2 5.1 / numpy 2.5) berbeda dari target Jetson Nano.
+#
+# Laptop / PC:   python -m pip install -r requirements.txt
+# Jetson Nano:   JANGAN pip install file ini. Pakai paket sistem python3 (cv2 + numpy) yang sudah ada;
+#                lihat docs/jetson_setup.md.
+#
+# Selebihnya hanya library standar Python. tkinter (hanya untuk sorting_gui.py) ikut Python di
+# Windows; di Ubuntu berasal dari paket python3-tk.
+numpy
+opencv-python
