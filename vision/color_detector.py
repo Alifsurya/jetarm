@@ -97,7 +97,7 @@ def _overlap(a, b):
 def detect_color_blocks(frame, colors, min_area=None, roi=None, rejected=None, **params):
     """Mengembalikan daftar objek dengan kelas, pusat piksel, luas dan bbox.
 
-    roi: poligon [[x, y], ...] area recognition; objek di luar/menyentuh tepi ROI ditolak.
+    roi: poligon [[x, y], ...] atau mask uint8 (255 = boleh); objek di luar/menyentuh tepi ditolak.
     rejected: list opsional, diisi kandidat yang ditolak beserta alasannya.
     Warna di luar profil tidak menghasilkan objek (unknown -> tidak diambil).
     """
@@ -113,8 +113,13 @@ def detect_color_blocks(frame, colors, min_area=None, roi=None, rejected=None, *
     kernel = np.ones((k, k), dtype=np.uint8)
     inner = None
     if roi is not None:
-        roi_mask = np.zeros(frame.shape[:2], np.uint8)
-        cv2.fillPoly(roi_mask, [np.asarray(roi, np.int32).reshape(-1, 1, 2)], 255)
+        if isinstance(roi, np.ndarray) and roi.ndim == 2:  # mask: ROI minus exclusion zones
+            if roi.shape != frame.shape[:2]:
+                raise ValueError("ukuran mask ROI tidak sama dengan frame")
+            roi_mask = roi
+        else:
+            roi_mask = np.zeros(frame.shape[:2], np.uint8)
+            cv2.fillPoly(roi_mask, [np.asarray(roi, np.int32).reshape(-1, 1, 2)], 255)
         inner = cv2.erode(roi_mask, np.ones((5, 5), np.uint8))
     candidates = []
 
