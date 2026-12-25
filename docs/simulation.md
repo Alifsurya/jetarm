@@ -359,6 +359,8 @@ Not included: Tk display cost, RAM. `--compare` refuses different workloads; the
 and changed files. Laptop simulator numbers, not Jetson or robot performance.
 
 ## Limits
+- Virtual camera speed is **PENDING_OPTIMIZATION**: about 0.7 FPS (0.4 while sorting), target 10-15. Evidence
+  and reason: [step03_visual/README.md](step03_visual/README.md).
 - Pick and place uses a fixed constraint after a contact check, not a tuned friction grasp; IK,
   motion times, grasp depth and clearances are SIM_ONLY and say nothing about the real arm or servos.
 - The sim operator empties zones; a real run needs the person to confirm empty zones (existing rule).

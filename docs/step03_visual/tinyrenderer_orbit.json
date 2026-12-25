@@ -1,0 +1,84 @@
+{
+ "simulation_only": true,
+ "label": "before16",
+ "time": "2026-12-25 21:32:28",
+ "environment": {
+  "commit": "4cfc97f",
+  "changed_files": [
+   "M docs/simulation.md",
+   " M tests/test_simulation.py"
+  ],
+  "host": {
+   "python": "3.9.23",
+   "numpy": "2.0.2",
+   "opencv": "5.1.0",
+   "os": "Windows-10-10.0.26300-SP0",
+   "cpu": "AMD64 Family 23 Model 96 Stepping 1, AuthenticAMD"
+  }
+ },
+ "workload": {
+  "reps": 3,
+  "warmup": 10.0,
+  "seconds": 60.0,
+  "scene": 0,
+  "light": "normal",
+  "speed": 1.0,
+  "size": [
+   800,
+   500
+  ],
+  "orbit_ms": 16.0,
+  "scenario": "orbit"
+ },
+ "mean": {
+  "view_fps": 3.85,
+  "cam_fps": 0.0,
+  "render_ms": 139.667,
+  "cpu_core_pct": 54.467,
+  "p50_ms": 261.3,
+  "p95_ms": 293.1,
+  "p99_ms": 304.367,
+  "low1_fps": 3.22
+ },
+ "runs": [
+  {
+   "view_fps": 3.87,
+   "motion_fps": null,
+   "cam_fps": 0.0,
+   "render_ms": 139.9,
+   "cam_render_ms": null,
+   "physics_ratio": null,
+   "cpu_core_pct": 54.9,
+   "p50_ms": 260.3,
+   "p95_ms": 291.4,
+   "p99_ms": 301.0,
+   "low1_fps": 3.25
+  },
+  {
+   "view_fps": 3.85,
+   "motion_fps": null,
+   "cam_fps": 0.0,
+   "render_ms": 139.2,
+   "cam_render_ms": null,
+   "physics_ratio": null,
+   "cpu_core_pct": 54.6,
+   "p50_ms": 261.4,
+   "p95_ms": 291.6,
+   "p99_ms": 302.6,
+   "low1_fps": 3.19
+  },
+  {
+   "view_fps": 3.83,
+   "motion_fps": null,
+   "cam_fps": 0.0,
+   "render_ms": 139.9,
+   "cam_render_ms": null,
+   "physics_ratio": null,
+   "cpu_core_pct": 53.9,
+   "p50_ms": 262.2,
+   "p95_ms": 296.3,
+   "p99_ms": 309.5,
+   "low1_fps": 3.22
+  }
+ ]
+}

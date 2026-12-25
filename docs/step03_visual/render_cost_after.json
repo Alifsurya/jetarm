@@ -1,0 +1,86 @@
+{
+ "triangles": 73068,
+ "per_link": {
+  "base_link": 25976,
+  "link1": 3740,
+  "link2": 12228,
+  "link3": 12228,
+  "link4": 8720,
+  "gripper_servo_link": 5356,
+  "r_finger": 2410,
+  "l_finger": 2410
+ },
+ "build_s": 15.1,
+ "ss1": [
+  {
+   "n": 344,
+   "mean_ms": 19.1,
+   "p95_ms": 20.6,
+   "fps": 52.3,
+   "low1_fps": 44.4
+  },
+  {
+   "n": 344,
+   "mean_ms": 19.2,
+   "p95_ms": 20.3,
+   "fps": 52.0,
+   "low1_fps": 46.4
+  },
+  {
+   "n": 344,
+   "mean_ms": 19.2,
+   "p95_ms": 20.5,
+   "fps": 52.1,
+   "low1_fps": 46.6
+  }
+ ],
+ "ss1.5": [
+  {
+   "n": 344,
+   "mean_ms": 34.0,
+   "p95_ms": 36.0,
+   "fps": 29.4,
+   "low1_fps": 26.3
+  },
+  {
+   "n": 344,
+   "mean_ms": 34.1,
+   "p95_ms": 36.3,
+   "fps": 29.4,
+   "low1_fps": 26.5
+  },
+  {
+   "n": 344,
+   "mean_ms": 34.0,
+   "p95_ms": 36.4,
+   "fps": 29.4,
+   "low1_fps": 26.3
+  }
+ ],
+ "ss2": [
+  {
+   "n": 344,
+   "mean_ms": 49.0,
+   "p95_ms": 51.9,
+   "fps": 20.4,
+   "low1_fps": 18.4
+  },
+  {
+   "n": 344,
+   "mean_ms": 47.3,
+   "p95_ms": 50.0,
+   "fps": 21.2,
+   "low1_fps": 18.8
+  },
+  {
+   "n": 344,
+   "mean_ms": 47.1,
+   "p95_ms": 50.1,
+   "fps": 21.2,
+   "low1_fps": 19.1
+  }
+ ],
+ "effect_shadow_world_10": 2920,
+ "effect_shadow_res_1024": 2098,
+ "effect_shadow_intensity_1": 6087
+}

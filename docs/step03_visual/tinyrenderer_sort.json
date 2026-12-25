@@ -1,0 +1,102 @@
+{
+ "simulation_only": true,
+ "label": "before",
+ "time": "2026-12-25 21:25:18",
+ "environment": {
+  "commit": "4cfc97f",
+  "changed_files": [
+   "M docs/simulation.md",
+   " M tests/test_simulation.py"
+  ],
+  "host": {
+   "python": "3.9.23",
+   "numpy": "2.0.2",
+   "opencv": "5.1.0",
+   "os": "Windows-10-10.0.26300-SP0",
+   "cpu": "AMD64 Family 23 Model 96 Stepping 1, AuthenticAMD"
+  }
+ },
+ "workload": {
+  "reps": 3,
+  "warmup": 10.0,
+  "seconds": 60.0,
+  "scene": 0,
+  "light": "normal",
+  "speed": 1.0,
+  "size": [
+   800,
+   500
+  ],
+  "orbit_ms": 100.0,
+  "scenario": "sort"
+ },
+ "mean": {
+  "view_fps": 2.11,
+  "motion_fps": 4.07,
+  "cam_fps": 0.72,
+  "render_ms": 132.433,
+  "cam_render_ms": 634.067,
+  "physics_ratio": 0.982,
+  "cpu_core_pct": 87.033,
+  "p50_ms": 238.5,
+  "p95_ms": 270.867,
+  "p99_ms": 280.4,
+  "low1_fps": 3.55,
+  "sorted_ok": 3.0,
+  "failed": 0.0,
+  "correct_zone": 3.0
+ },
+ "runs": [
+  {
+   "view_fps": 2.13,
+   "motion_fps": 4.12,
+   "cam_fps": 0.73,
+   "render_ms": 130.4,
+   "cam_render_ms": 623.4,
+   "physics_ratio": 0.982,
+   "cpu_core_pct": 86.4,
+   "p50_ms": 234.2,
+   "p95_ms": 265.0,
+   "p99_ms": 267.1,
+   "low1_fps": 3.74,
+   "sorted_ok": 3,
+   "failed": 0,
+   "correct_zone": 3,
+   "controller": "STOPPED (no_valid_objects_left)"
+  },
+  {
+   "view_fps": 2.12,
+   "motion_fps": 4.04,
+   "cam_fps": 0.72,
+   "render_ms": 133.6,
+   "cam_render_ms": 638.8,
+   "physics_ratio": 0.982,
+   "cpu_core_pct": 86.9,
+   "p50_ms": 240.2,
+   "p95_ms": 278.5,
+   "p99_ms": 288.9,
+   "low1_fps": 3.42,
+   "sorted_ok": 3,
+   "failed": 0,
+   "correct_zone": 3,
+   "controller": "STOPPED (no_valid_objects_left)"
+  },
+  {
+   "view_fps": 2.08,
+   "motion_fps": 4.05,
+   "cam_fps": 0.71,
+   "render_ms": 133.3,
+   "cam_render_ms": 640.0,
+   "physics_ratio": 0.982,
+   "cpu_core_pct": 87.8,
+   "p50_ms": 241.1,
+   "p95_ms": 269.1,
+   "p99_ms": 285.2,
+   "low1_fps": 3.49,
+   "sorted_ok": 3,
+   "failed": 0,
+   "correct_zone": 3,
+   "controller": "STOPPED (no_valid_objects_left)"
+  }
+ ]
+}
