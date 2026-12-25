@@ -1,0 +1,161 @@
+{
+ "monitor_hz": 60,
+ "identical_cam": 28,
+ "identical_3d": 1,
+ "gpu_view_after_s": 9.0,
+ "cpu_idle": {
+  "gui": 14,
+  "sim": 71,
+  "view": 143
+ },
+ "idle_label": "OpenGL (GPU)  \u00b7  still",
+ "orbit": {
+  "p50_ms": 12.7,
+  "p95_ms": 16.5,
+  "p99_ms": 29.8,
+  "low1_fps": 31.2,
+  "fps_refresh_limited": 59.2,
+  "fps": 75.0,
+  "n": 1497,
+  "image_hw": [
+   521,
+   834
+  ],
+  "tk_gap_max_ms": 35.0
+ },
+ "orbit_cam_fps": 0.8,
+ "orbit_label": "OpenGL (GPU)  \u00b7  74 FPS",
+ "sort_label": "OpenGL (GPU)  \u00b7  still",
+ "cpu_sort": {
+  "gui": 53,
+  "sim": 72,
+  "view": 197
+ },
+ "ram_mb": {
+  "gui": 72,
+  "sim": 168,
+  "view": 522
+ },
+ "gpu3d_sort": "34.8 avg 60.5 max",
+ "sort_motion": {
+  "p50_ms": 13.3,
+  "p95_ms": 16.8,
+  "p99_ms": 25.1,
+  "low1_fps": 18.66,
+  "while_moving": {
+   "p50_ms": 13.0,
+   "p95_ms": 16.8,
+   "p99_ms": 22.1,
+   "low1_fps": 20.55,
+   "n": 1565
+  },
+  "slow_total_eff_phase_t": [
+   [
+    171,
+    171,
+    "moving: release",
+    8.3,
+    [
+     -21,
+     150,
+     157,
+     161
+    ]
+   ],
+   [
+    73,
+    73,
+    "moving: release",
+    17.6,
+    [
+     -20,
+     51
+    ]
+   ],
+   [
+    49,
+    49,
+    "moving: release",
+    17.6,
+    [
+     -22,
+     29,
+     37,
+     41
+    ]
+   ],
+   [
+    63,
+    63,
+    "moving: close",
+    30.3,
+    [
+     -54,
+     -21,
+     40,
+     55
+    ]
+   ],
+   [
+    137,
+    137,
+    "moving: release",
+    33.4,
+    [
+     -54,
+     -19,
+     114,
+     116,
+     123,
+     126,
+     128
+    ]
+   ]
+  ],
+  "fps_refresh_limited": 57.9,
+  "fps": 72.8,
+  "n": 1570,
+  "image_hw": [
+   521,
+   834
+  ],
+  "tk_gap_max_ms": 46.5
+ },
+ "cam_sort": 0.5,
+ "result": {
+  "controller": "STOPPED (no_valid_objects_left)",
+  "ok": 3,
+  "failed": 0,
+  "rejected": 1,
+  "error": null
+ },
+ "renderer_end": "OpenGL (GPU)",
+ "close_s": 1.8,
+ "alive_after_close": [
+  false,
+  false
+ ],
+ "log": [
+  "01:55:56  SIMULATION ready: APPROXIMATE_MODEL, 3 objects in the recognition area (press Start)",
+  "01:56:32  Start: automatic sorting (normal light)",
+  "01:56:42  RESULT banana_peel food_waste -> DROP_WASTE_FOOD: ok",
+  "01:56:51  RESULT color_red color_red -> DROP_COLOR_RED: ok",
+  "01:56:53  rejected broken_bones: zone_occupied",
+  "01:57:07  RESULT broken_bones food_waste -> DROP_WASTE_FOOD: ok",
+  "01:57:17  stop requested (no_valid_objects_left); software stop, not an emergency stop",
+  "01:57:17  controller STOPPED (no_valid_objects_left)",
+  "01:57:17  no valid objects left: add objects and press Start",
+  "01:57:24  Home: sim: at observe pose",
+  "01:57:24  Reset: controller IDLE, statistics cleared, zones emptied, arm home",
+  "01:57:26  Start: automatic sorting (normal light)",
+  "01:57:31  stop requested (no_valid_objects_left); software stop, not an emergency stop",
+  "01:57:31  controller STOPPED (no_valid_objects_left)",
+  "01:57:31  no valid objects left: add objects and press Start",
+  "01:57:31  Stop: STOPPED",
+  "01:57:31  stop requested (operator_stop); software stop, not an emergency stop",
+  "01:57:31  controller STOPPED (operator_stop)",
+  "01:57:35  Home: sim: at observe pose",
+  "01:57:35  Reset: controller IDLE, statistics cleared, zones emptied, arm home",
+  "01:57:37  Add unknown block: at [0.196, -0.0479]"
+ ]
+}

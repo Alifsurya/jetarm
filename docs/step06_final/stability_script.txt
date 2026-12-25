@@ -1,0 +1,66 @@
+"""Real app window for 32 min: all objects, lightings, presets, views, speeds, Stop/Reset/Home, orbit/zoom."""
+import collections, json, os, sys, time, statistics as st
+S=os.path.dirname(os.path.abspath(__file__)); sys.path[:0]=["D:/jetarm/jetarm","D:/jetarm/jetarm/docs/step03_visual"]; os.chdir("D:/jetarm/jetarm")
+def main():
+    import tkinter as tk, check_gui
+    from simulation import model, view3d
+    from simulation.app import App, SimProcess, VIEW_LABELS, GPU_VIEW
+    from simulation import camera_vision as cvn
+    w=SimProcess(model.load_config()).start(); r=tk.Tk(); r.geometry("1440x900+0+0"); a=App(r,w); T0=time.time()
+    use=check_gui.Usage({"gui":os.getpid(),"sim":w.proc.pid,"view":w.view.proc.pid})
+    log=[]; d=w.drain_log
+    def dr(): x=d(); log.extend(x); return x
+    w.drain_log=dr
+    out=collections.OrderedDict(ram=[],cycles=[],problems=[]); gaps=[]; last=[time.perf_counter()]; ramt=[0]
+    img=lambda: w.snap.get("view3d")
+    def pump(sec,until=None):
+        e=time.time()+sec
+        while time.time()<e:
+            r.update(); n=time.perf_counter(); gaps.append((n-last[0])*1e3); last[0]=n
+            if time.time()-ramt[0]>60: ramt[0]=time.time(); out["ram"].append([round(time.time()-T0),use.ram_mb()])
+            if until and until(): return True
+            time.sleep(.001); 
+        return False
+    s=lambda: w.snap.get("status") or {}
+    ctl=lambda: s().get("controller","")
+    assert pump(90,lambda: w.snap.get("renderer")==GPU_VIEW); pump(3)
+    lat=[]
+    for i in range(40):  # click on a view -> new picture on screen
+        pump(.6 if i%2 else .1); old=a.shown["3d"][0]; t=time.perf_counter(); a.set_view(VIEW_LABELS[i%4][0])
+        assert pump(3,lambda: a.shown["3d"][0] is not old); lat.append((time.perf_counter()-t)*1e3)
+    lat.sort(); out["view_latency_ms"]={"p50":round(lat[20]),"p95":round(lat[37]),"max":round(lat[-1])}
+    names=a._object_names(); lights=list(cvn.LIGHTINGS); q=list(view3d.QUALITY); n=0; k=0; stops=[]
+    while time.time()-T0<32*60:
+        a.quality.set(q[n%3]); w.send("quality",q[n%3]); a.light.set(lights[n%4]); w.send("light",lights[n%4]); a.set_view(VIEW_LABELS[n%4][0])
+        v=(1.0,2.0,4.0,0.5)[n%4]; a.speed.set(v); w.send("speed",v)
+        if n:
+            for _ in range(3): w.send("add",names[k%len(names)]); k+=1
+            if n%4==1: pass
+        if n%5==4: w.send("add",None)
+        pump(3); w.send("start"); f0=s().get("failed",0)
+        stop=n%3==2
+        if stop:
+            pump(60,lambda: s().get("robot","").startswith("moving")); pump(1); t=time.perf_counter(); w.stop()
+            if not pump(10,lambda: ctl().startswith("FAULT")): out["problems"].append([n,"stop",ctl()])
+            stops.append(round((time.perf_counter()-t)*1e3))
+        else:
+            t=time.time()
+            for _ in range(400):  # orbit + zoom while sorting
+                a.pending_orbit[0]+=1.5; a.pending_zoom*=1.01 if _%40<20 else 1/1.01
+                if pump(.4,lambda: ctl().startswith(("STOPPED","FAULT"))): break
+            if not ctl().startswith("STOPPED"): out["problems"].append([n,"end",ctl(),s().get("error")])
+        out["cycles"].append([n,q[n%3],lights[n%4],v,"stop" if stop else "sort",s().get("ok"),s().get("failed"),s().get("rejected"),w.snap.get("renderer")])
+        w.send("reset"); 
+        if not pump(40,lambda: ctl()=="IDLE"): out["problems"].append([n,"reset",ctl()])
+        w.send("home"); pump(3); n+=1
+        if w.snap.get("renderer")!=GPU_VIEW: out["problems"].append([n,"renderer lost"])
+        json.dump(dict(out,stop_ms=stops,log=log[-400:]),open(S+"/stab.json","w"),indent=1)
+    gaps.sort(); out["tk_gap_ms"]={"p50":round(gaps[len(gaps)//2],1),"p95":round(gaps[int(len(gaps)*.95)],1),"p99":round(gaps[int(len(gaps)*.99)],1),"max":round(gaps[-1])}
+    out["minutes"]=round((time.time()-T0)/60,1); out["stop_ms"]=stops
+    out["class_ok"]={x:sum(1 for l in log if "RESULT" in l and (" "+x+" -> ") in l and ": ok" in l) for x in a.stat_rows}
+    out["fail_lines"]=[l for l in log if any(t in l for t in ("failed","ERROR","refused"))]
+    procs=[w.proc]; a.close(); out["alive"]=[p.is_alive() for p in procs]; out["log"]=log
+    json.dump(out,open(S+"/stab.json","w"),indent=1); print("STAB_OK")
+if __name__ == "__main__":
+    import ctypes; ctypes.windll.kernel32.SetThreadExecutionState(0x80000003)  # awake while this runs
+    main()
