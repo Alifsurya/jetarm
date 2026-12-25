@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -85,6 +86,36 @@ class ModelTest(unittest.TestCase):
         hook = [(-1, 0), (1, 0), (1, 2), (0.2, 3), (-1.2, 3), (-1.2, 2.6), (-1, 2.4)]
         self.assertEqual(len(meshes.triangulate(hook)), len(hook) - 2)
         self.assertIn("vn ", meshes.card_block(0.04).obj())
+
+    def test_benchmark_frame_stats(self):
+        from bench_sim import frame_stats
+        s = frame_stats([100.0] * 199 + [500.0])
+        self.assertEqual((s["p50_ms"], s["p95_ms"]), (100.0, 100.0))
+        self.assertAlmostEqual(s["low1_fps"], 3.33)  # slowest 1% = 2 frames, mean 300 ms
+        self.assertIsNone(frame_stats([])["p50_ms"])
+
+    def test_display_mesh_is_closed_and_bevelled(self):  # GPU view model; its joints: test_view_mirrors_poses
+        import numpy as np
+        from simulation import display_model as D
+        m = D.Mesh().prism(D.rect(0.02, 0.01), 0.004, holes=[D.circle(0.002)], bevel=0.0005)
+        t = np.asarray(m.p).reshape(-1, 3, 3)
+        g = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+        self.assertLess(abs(g.sum(axis=0)).max(), 1e-9)  # closed surface
+        self.assertTrue((np.einsum("ij,ij->i", g, np.asarray(m.n).reshape(-1, 3, 3).sum(axis=1)) > 0).all())
+        volume = np.einsum("ij,ij->i", t[:, 0], g).sum() / 6
+        self.assertAlmostEqual(volume / ((0.02 * 0.01 - 3.14159 * 0.002 ** 2) * 0.004), 1.0, delta=0.05)
+
+    def test_view_frames_never_queue(self):
+        import multiprocessing
+        import numpy as np
+        from simulation import view3d
+        link = view3d.FrameLink(multiprocessing.get_context("spawn"))
+        self.assertIsNone(link.take())
+        for v in (1, 2):
+            link.put(np.full((200, 320, 3), v, np.uint8))
+        img = link.take()
+        self.assertEqual((img.shape, img.min(), img.max()), ((200, 320, 3), 2, 2))  # newest only
+        self.assertIsNone(link.take())
 
     def test_bad_config_rejected(self):
         d = tempfile.mkdtemp()
@@ -480,14 +511,63 @@ class SimGuiTest(unittest.TestCase):  # SIM-05: worker logic (thread mode), chil
         finally:
             w.close()
 
+    def test_view_mirrors_poses(self):  # physics scene -> shared memory -> displayed scene (no window)
+        import multiprocessing
+        import pybullet as p
+        from simulation import view3d
+        from simulation.world import JetArmSim
+        cfg, d = model.load_config(), tempfile.mkdtemp()
+        shown, files = view3d.display_config(cfg, d)
+        made = os.path.getmtime(os.path.join(files, "stamp.txt"))
+        view3d.display_config(cfg, d)
+        self.assertEqual(os.path.getmtime(os.path.join(files, "stamp.txt")), made)  # built once, then reused
+        a, b = JetArmSim(cfg, out_dir=d), JetArmSim(shown, out_dir=d)
+        link, mirror = view3d.PoseLink(multiprocessing.get_context("spawn"), cfg), view3d.Mirror(b)
+
+        def links(sim):
+            r = range(p.getNumJoints(sim.robot, **sim.k))
+            return {p.getJointInfo(sim.robot, j, **sim.k)[12]:
+                    p.getLinkState(sim.robot, j, computeForwardKinematics=True, **sim.k)[4:6] for j in r}
+
+        def close(u, v):
+            self.assertLess(max(abs(x - y) for x, y in zip(u[0] + u[1], v[0] + v[1])), 1e-6)
+        try:
+            seq = 0
+            for q, scene in (([0.3, -0.4, 0.5, 0.2, 0.1], (["color_red"], [(0.03, [0.6, 0.5, 0.4, 1])])),
+                             ([-0.5, 0.2, 0.3, 0.4, -0.2], (["color_blue"], []))):  # the unknown block goes away
+                a.reset_pose(q, 0.7)
+                a.place(*scene)
+                a.step(60)
+                link.write(a)
+                seq, v = link.read(seq)
+                mirror.apply(v)
+                la, lb = links(a), links(b)
+                for name in la:
+                    close(la[name], lb[name])
+                for n, o in a.objects.items():
+                    close(p.getBasePositionAndOrientation(o["body"], **a.k),
+                          p.getBasePositionAndOrientation(b.objects[n]["body"], **b.k))
+                self.assertEqual(len(mirror.extra), len(scene[1]))
+                for x, y in zip(a._extra, mirror.extra.values()):
+                    close(p.getBasePositionAndOrientation(x, **a.k), p.getBasePositionAndOrientation(y, **b.k))
+                    size = p.getVisualShapeData(y, **b.k)[0][3]
+                    self.assertAlmostEqual(size[0], scene[1][0][0], 5)
+                link.write(a)
+                self.assertIsNone(link.read(seq))  # unchanged pose: nothing to draw
+        finally:
+            a.close()
+            b.close()
+            shutil.rmtree(d, ignore_errors=True)
+
     def test_child_process_and_tk(self):
-        from simulation.app import App, SimProcess
+        from simulation.app import App, CPU_VIEW, GPU_VIEW, SimProcess
         try:
             import tkinter as tk
             root = tk.Tk()
         except Exception as e:
             self.skipTest("Tk not available: %s" % e)
         w = SimProcess(model.load_config()).start()
+        view = w.view.proc
         try:
             app = App(root, w)
             ok = _wait(lambda: (root.update(), w.snapshot()[1].get("status") is not None)[1], 120)
@@ -496,14 +576,35 @@ class SimGuiTest(unittest.TestCase):  # SIM-05: worker logic (thread mode), chil
             self.assertIn("SIMULATION", app.root.title())
             self.assertNotEqual(app.pill.cget("text").strip(), "STARTING")  # status arrived
             self.assertEqual(len(app.stat_rows), 7)
+            shows = lambda name: _wait(lambda: (root.update(), name in app.render_lbl.cget("text"))[1], 60)
+            if _wait(lambda: (root.update(), w.view is None or w.snapshot()[1].get("renderer") == GPU_VIEW)[1], 60) and w.view:
+                self.assertTrue(shows(GPU_VIEW))
+                view.terminate()  # crash of the view process -> TinyRenderer takes over
+            self.assertTrue(shows(CPU_VIEW))
+            self.assertIsNone(w.view)
+            self.assertTrue(w.proc.is_alive())
             app.close()
         finally:
             if w.proc.is_alive():
                 w.close()
             import gc
-            app = root = None  # free Tk objects here (main thread): a GC in a later worker thread aborts Tcl
+            app = root = shows = None  # free Tk objects here (main thread): a GC in a later worker thread aborts Tcl
             gc.collect()
-        self.assertFalse(w.proc.is_alive())
+        self.assertFalse(w.proc.is_alive() or view.is_alive())
+
+    def test_close_ends_the_view_process(self):
+        from simulation.app import SimProcess
+        w = SimProcess(model.load_config()).start()
+        view = w.view.proc
+        try:
+            _wait(lambda: "view3d" in w.snapshot()[1], 120)
+            time.sleep(2)  # unread snapshots fill the queue: closing must not wait for its timeout
+        finally:
+            t = time.monotonic()
+            w.close()
+        self.assertLess(time.monotonic() - t, 8)
+        self.assertEqual(w.proc.exitcode, 0)  # ended by itself, not terminated
+        self.assertFalse(w.proc.is_alive() or view.is_alive())
 
 
 if __name__ == "__main__":

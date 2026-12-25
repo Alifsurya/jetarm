@@ -11,6 +11,8 @@ adapter call, 3D renders from the adapter's step hook). The GUI runs it in a chi
 (SimProcess): PyBullet holds the Python GIL while rendering (~0.6 s per camera frame), which froze
 a Tk thread in the same process (measured 0.69 s loop gaps). The GUI only sends commands and shows
 the latest snapshot. SimWorker can also run as a thread (tests).
+The 3D view is drawn by a third process on the GPU (simulation/view3d.py); while that one is not
+running (start-up, no OpenGL, crash), SimWorker draws it with TinyRenderer as before.
 Stop sets the adapter halt flag immediately (motion stops within one physics step) and then stops
 the controller; a stop during a cycle records it as failed and latches FAULT until Reset.
 """
@@ -24,13 +26,20 @@ import cv2
 
 from sorting_gui import CLASSES, ppm  # reused from the physical GUI (Step 11), which stays unchanged
 from simulation import camera_vision as cvn
+from simulation import view3d
+
+VIEW_CMDS = ("view", "orbit", "zoom", "size3d")
+CPU_VIEW, GPU_VIEW = "TinyRenderer (CPU)", "OpenGL (GPU)"
+
 
 class SimWorker(object):
     """Simulator + vision + controller in one thread; thread-safe command/snapshot interface."""
 
-    def __init__(self, cfg, out_dir=None, scene=0, cmds=None, halt=None, sink=None):
-        """cmds/halt/sink: multiprocessing queue, event and publish callback when run in SimProcess."""
+    def __init__(self, cfg, out_dir=None, scene=0, cmds=None, halt=None, sink=None, poses=None, view=None):
+        """cmds/halt/sink: multiprocessing queue, event and publish callback when run in SimProcess.
+        poses/view: PoseLink and state of the GPU view process (None: always TinyRenderer)."""
         self.cfg, self.out_dir, self.scene, self.sink = cfg, out_dir, scene, sink
+        self.poses, self.view = poses, view
         self.cmds, self.lock = cmds or queue.Queue(), threading.Lock()
         self.log = collections.deque(maxlen=1000)
         self.snap, self.seq = {}, 0
@@ -73,6 +82,13 @@ class SimWorker(object):
         self.thread.join(timeout)
 
     # ------------------------------------------------------------ worker thread
+    def _gpu(self):
+        return self.view is not None and self.view.value == view3d.ACTIVE
+
+    def _send_pose(self):
+        if self.view is not None and self.view.value != view3d.OFF:
+            self.poses.write(self.sim)
+
     def _say(self, text):
         self.log.append("%s  %s" % (time.strftime("%H:%M:%S"), text))
 
@@ -85,7 +101,7 @@ class SimWorker(object):
             self.ss = SortingSim(self.sim, realtime=True)
             ad = self.ss.adapter
             ad.speed, ad.on_step, ad.halt = self.speed, self._on_step, self.halt
-            self.orbit = self.sim.orbit_preset("perspective")
+            self.orbit = view3d.preset(self.sim, "perspective")
             names, extra = cvn.scenes(self.sim)[self.scene]
             self.sim.place(names, extra)
             self.sim.step(120)
@@ -107,9 +123,9 @@ class SimWorker(object):
                     self._publish(cam=cvn.draw(frame, dets, rej, self.ss.vis.ws, self.ss.vis.fps, self.light))
                     if self.ctl.state == "STOPPED" and self.ctl.reason == "no_valid_objects_left":
                         self._say("no valid objects left: add objects and press Start")
-                elif time.monotonic() - last_cam > 0.5 and time.monotonic() - self._view_t > 0.5:
-                    # idle: live feed + vision, no controller step (not during orbit/zoom: the ~0.65 s
-                    # camera render would freeze the 3D view)
+                elif time.monotonic() - last_cam > 0.5 and (self._gpu() or time.monotonic() - self._view_t > 0.5):
+                    # idle: live feed + vision, no controller step (not during orbit/zoom with
+                    # TinyRenderer: the ~0.65 s camera render would freeze the 3D view)
                     self.sim.step(24)
                     dets, rej, frame = self.ss.vis.step(self.sim.jetarm_camera(self.light))
                     self._publish(cam=cvn.draw(frame, dets, rej, self.ss.vis.ws, self.ss.vis.fps, self.light))
@@ -130,21 +146,13 @@ class SimWorker(object):
 
     def _view_cmd(self, cmd, arg):
         """3D-view/speed commands (safe during motion). Returns False for other commands."""
-        o = self.orbit
-        if cmd == "view":
-            self.orbit = self.sim.orbit_preset(arg)
-        elif cmd == "orbit":  # (dyaw, dpitch) degrees from a mouse drag
-            o["yaw"] += arg[0]
-            o["pitch"] = min(max(o["pitch"] + arg[1], -89.0), -3.0)
-        elif cmd == "zoom":
-            o["dist"] = min(max(o["dist"] * arg, 0.2), 2.0)
-        elif cmd == "size3d":
-            self.size3d = (min(max(int(arg[0]), 320), 1280), min(max(int(arg[1]), 200), 800))
-        elif cmd == "speed":
+        if cmd == "speed":
             self.speed = self.ss.adapter.speed = float(arg)
         else:
-            return False
-        if cmd != "speed":
+            new = view3d.view_command(self.orbit, self.size3d, cmd, arg, lambda name: view3d.preset(self.sim, name))
+            if new is None:
+                return False
+            self.orbit, self.size3d = new  # kept up to date in GPU mode too: ready for the fallback
             self._view_t = time.monotonic()  # idle camera waits while the operator moves the 3D view
         self._dirty = True
         return True
@@ -159,7 +167,7 @@ class SimWorker(object):
                     cmd, arg = self.cmds.get_nowait()
                 except queue.Empty:
                     break
-            n += 1
+            n += not (cmd in VIEW_CMDS and self._gpu())  # view process shows it: nothing to publish
             if self._view_cmd(cmd, arg):
                 continue
             ctl, ad = self.ctl, self.ss.adapter
@@ -233,6 +241,7 @@ class SimWorker(object):
                 break
             if not self._view_cmd(cmd, arg):
                 self.pending.append((cmd, arg))
+        self._send_pose()
         if time.monotonic() - self._last3d > 0.1:
             self._publish()
 
@@ -240,8 +249,11 @@ class SimWorker(object):
         now = time.monotonic()
         img3d = None
         ad, ctl = self.ss.adapter, self.ctl
+        self._send_pose()
         live = self._dirty or ad.current is not None or ctl.state == "OBSERVE"
-        if (live and now - self._last3d > 0.1) or now - self._last3d > 2.0:  # presentation camera only
+        if self._gpu():
+            self._last3d, self._dirty = now, False  # only the status interval in _on_step
+        elif (live and now - self._last3d > 0.1) or now - self._last3d > 2.0:  # presentation camera only
             img3d = self.sim.render(self.orbit, self.size3d)
             self._last3d, self._dirty = time.monotonic(), False  # after the render: physics gets >= 0.1 s
         cur = ad.current
@@ -272,6 +284,7 @@ class SimWorker(object):
             "failed": sum(r["adapter_status"] != "ok" for r in results),
             "rejected": sum(e["event"] == "rejected" for e in ctl.events[self.ev0:]),
             "duration_s": self.duration, "fps": self.ss.vis.fps, "light": self.light, "speed": self.speed,
+            "motion_s": getattr(ad, "t_sim", 0.0),  # wall time the motion should have taken so far (bench_sim)
             "joints": [round(v, 2) for v in self.sim.joints(self.sim.arm)], "error": self.error}
         upd = dict(status=status, stats=stats)
         if cam is not None:
@@ -285,8 +298,9 @@ class SimWorker(object):
             self.sink(self.seq, upd, self.log)
 
 
-def _child(cfg, cmds, out_q, halt):
+def _child(cfg, cmds, out_q, halt, poses, view):
     """SimProcess entry: SimWorker in this process; snapshots + log lines go to out_q."""
+    view3d.fast_timer()  # finer motion pacing (wall clock only; physics steps are the same)
     pending = []
 
     def sink(seq, upd, log):
@@ -297,25 +311,32 @@ def _child(cfg, cmds, out_q, halt):
             del pending[:]
         except queue.Full:  # GUI behind: drop this frame, keep the log lines for the next one
             pass
-    SimWorker(cfg, cmds=cmds, halt=halt, sink=sink)._main()
+    SimWorker(cfg, cmds=cmds, halt=halt, sink=sink, poses=poses, view=view)._main()
 
 
 class SimProcess(object):
-    """SimWorker in a child process with the SimWorker GUI interface (send/stop/snapshot/drain_log)."""
+    """SimWorker in a child process with the SimWorker GUI interface (send/stop/snapshot/drain_log),
+    plus the GPU view process (gpu=False: TinyRenderer only)."""
 
-    def __init__(self, cfg):
+    def __init__(self, cfg, gpu=True):
         ctx = multiprocessing.get_context("spawn")
         self.cfg, self.snap, self.seq, self.log = cfg, {}, 0, []
         self.cmds, self.out_q, self.halt = ctx.Queue(), ctx.Queue(maxsize=3), ctx.Event()
-        self.proc = ctx.Process(target=_child, args=(cfg, self.cmds, self.out_q, self.halt), name="sim_worker")
+        self.view = view3d.ViewProcess(cfg) if gpu else None
+        self.proc = ctx.Process(target=_child, name="sim_worker", args=(
+            cfg, self.cmds, self.out_q, self.halt, self.view and self.view.poses, self.view and self.view.state))
         self.proc.daemon = True
 
     def start(self):
         self.proc.start()
+        if self.view:
+            self.view.proc.start()
         return self
 
     def send(self, cmd, arg=None):
         self.cmds.put((cmd, arg))
+        if self.view and cmd in VIEW_CMDS:
+            self.view.cmds.put((cmd, arg))
 
     def stop(self):
         self.halt.set()  # seen by the adapter at its next physics step
@@ -327,8 +348,18 @@ class SimProcess(object):
                 self.seq, upd, lines = self.out_q.get_nowait()
             except queue.Empty:
                 break
+            if "view3d" in upd:
+                upd["renderer"] = CPU_VIEW
             self.snap.update(upd)
             self.log += lines
+        if self.view:
+            img, reason = self.view.frames.take(), self.view.ended()
+            if img is not None:
+                self.snap.update(view3d=img, renderer=GPU_VIEW)
+            if reason:
+                self.view = None  # SimWorker sees the state OFF and draws the view itself
+                self.log.append("%s  3D view: %s not available (%s), using %s"
+                                % (time.strftime("%H:%M:%S"), GPU_VIEW, reason, CPU_VIEW))
         if not self.proc.is_alive() and not getattr(self, "_ended", False):
             self._ended = True
             self.log.append("%s  ERROR: simulator process ended (see the terminal; start it from the repo folder: python simulate_3d.py --app)"
@@ -344,7 +375,14 @@ class SimProcess(object):
     def close(self, timeout=10.0):
         self.halt.set()
         self.send("quit")
-        self.proc.join(timeout)
+        if self.view:
+            self.view.close()
+        end = time.monotonic() + timeout
+        while self.proc.is_alive() and time.monotonic() < end:
+            try:  # the child can only exit once its last snapshots are read
+                self.out_q.get(timeout=0.05)
+            except queue.Empty:
+                pass
         if self.proc.is_alive():
             self.proc.terminate()
 
@@ -359,7 +397,7 @@ VIEW_LABELS = (("perspective", "Perspective"), ("top_down", "Top"), ("front", "F
 class App(object):
     """Operator dashboard: 3D workcell (main panel), OpenCV camera, status, statistics, controls, log."""
 
-    def __init__(self, root, worker, period_ms=100):
+    def __init__(self, root, worker, period_ms=16):
         import tkinter as tk
         from tkinter import ttk
         self.tk, self.root, self.w, self.period = tk, root, worker, period_ms
@@ -409,6 +447,8 @@ class App(object):
             b.pack(side="left", padx=1)
             b.bind("<Button-1>", lambda e, k=key: self.set_view(k))
             self.view_btn[key] = b
+        self.render_lbl = tk.Label(c3d.head, text="", bg=PANEL, fg=TEXT, font=self.font(9))
+        self.render_lbl.pack(side="right", padx=10)
         tk.Label(c3d.head, text="drag: orbit  \u00b7  wheel: zoom", bg=PANEL, fg=MUTED, font=self.font(8),
                  anchor="w").pack(side="left", padx=10, fill="x", expand=True)
         self.img3d = tk.Label(body3d, bg="#121519", cursor="fleur")
@@ -505,7 +545,8 @@ class App(object):
 
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.photos, self.seq, self.drag, self.pending_orbit, self.pending_zoom = {}, -1, None, [0.0, 0.0], 1.0
-        self._size_job, self.view = None, "perspective"
+        self._size_job, self.view, self._next = None, "perspective", 0.0
+        self.shown, self.times3d = {}, collections.deque()  # image + panel size on screen; 3D display times
         self.set_view("perspective", send=False)
         root.after(self.period, self.loop)
 
@@ -564,28 +605,51 @@ class App(object):
         self._size_job = self.root.after(300, lambda: self.w.send("size3d", (e.width - 4, e.height - 4)))
 
     def _show(self, label, key, img):
-        """Fit the image into the panel (keeps aspect; follows window resizing)."""
+        """Fit the image into the panel (keeps aspect; follows window resizing). True if it is a new image."""
+        panel, old = (label.winfo_width(), label.winfo_height()), self.shown.get(key, (None, None))
+        if old[0] is img and old[1] == panel:
+            return False
+        self.shown[key] = (img, panel)
         h, w = img.shape[:2]
         s = min(max(label.winfo_width() - 4, 160) / float(w), max(label.winfo_height() - 4, 120) / float(h))
         if abs(s - 1) > 0.01:
             img = cv2.resize(img, (int(w * s), int(h * s)), interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR)
         self.photos[key] = self.tk.PhotoImage(data=ppm(img, max_w=img.shape[1]), format="PPM")
         label.configure(image=self.photos[key])
+        label.update_idletasks()  # draw it now: every counted frame has really been painted
+        return old[0] is not img
 
     def loop(self):
+        """GUI tick every period, or as soon as the view process has a new frame."""
+        view = getattr(self.w, "view", None)
+        ready = isinstance(view, view3d.ViewProcess) and view.frames.waiting()
+        if not ready and time.perf_counter() < self._next:
+            self.root.after(2, self.loop)
+            return
+        self._tick()
+        self.root.after(1, self.loop)
+
+    def _tick(self):
+        t0 = time.perf_counter()
         if self.pending_orbit != [0.0, 0.0]:  # coalesced mouse input: one command per GUI tick
             self.w.send("orbit", tuple(self.pending_orbit))
             self.pending_orbit = [0.0, 0.0]
         if self.pending_zoom != 1.0:
             self.w.send("zoom", self.pending_zoom)
             self.pending_zoom = 1.0
+        self._next = t0 + self.period / 1000.0
         seq, snap = self.w.snapshot()
-        if seq != self.seq and snap:
+        if "view3d" in snap and self._show(self.img3d, "3d", snap["view3d"]):
+            self.times3d.append(time.perf_counter())
+        if "cam" in snap:
+            self._show(self.imgcam, "cam", snap["cam"])
+        while self.times3d and t0 - self.times3d[0] > 1.0:
+            self.times3d.popleft()
+        if self.shown.get("3d"):  # images really shown in the last second; a still scene is not redrawn
+            self.render_lbl.configure(text="%s  \u00b7  %s" % (
+                snap.get("renderer", CPU_VIEW), "%d FPS" % len(self.times3d) if self.times3d else "still"))
+        if seq != self.seq and "status" in snap:
             self.seq = seq
-            if "view3d" in snap:
-                self._show(self.img3d, "3d", snap["view3d"])
-            if "cam" in snap:
-                self._show(self.imgcam, "cam", snap["cam"])
             self._status(snap["status"])
             for k, v in snap["stats"].items():
                 ok, bad = self.stat_rows[k]
@@ -599,7 +663,6 @@ class App(object):
                    "ok" if ": ok" in line or "ready" in line else "warn" if "rejected" in line or "Stop" in line else "")
             self.log.insert("end", line + "\n", tag)
             self.log.see("end")
-        self.root.after(self.period, self.loop)
 
     def _status(self, s):
         state = s["controller"].split(" ")[0]
@@ -626,6 +689,7 @@ class App(object):
 
 def main(cfg):
     import tkinter as tk
+    view3d.fast_timer()
     worker = SimProcess(cfg).start()
     root = tk.Tk()
     root.geometry("1440x900")

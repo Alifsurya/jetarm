@@ -318,6 +318,46 @@ window (view presets, orbit, zoom, Start, Add, lighting, speed, Stop during moti
 refused, Reset, Home, Start -> sorted); `--eval-vision` unchanged (14/15/15/16 of 16 correct, 0 wrong,
 0 false accepts, xy error max 7.4 mm); `--headless --sort` 64/64 correct zone, 0 faults (498.8 s).
 
+## GPU viewport (Step 03)
+`python simulate_3d.py --app` draws the 3D view on the GPU in a third process (`simulation/view3d.py`):
+its own PyBullet OpenGL client in a hidden window, mirroring joints, objects and unknown blocks. It
+never steps physics. The wrist camera / OpenCV input, physics and sorting are unchanged and stay in the
+simulator process with TinyRenderer.
+- Poses and images are latest-value shared memory (no queue). A frame is drawn only after a change and
+  after the GUI has taken the previous one.
+- Display model: `simulation/display_model.py` generates detailed meshes (about 73,000 triangles),
+  materials with baked ambient occlusion, bevelled blocks and a sharper table texture with numpy/OpenCV,
+  from vendor photos (approximate). No Blender, no downloads. Only this view uses it: contacts, the wrist
+  camera and TinyRenderer keep the old meshes. About 15 s once, then reused from `output/`; TinyRenderer
+  is shown meanwhile. An official/user URDF is shown as it is.
+- Anti-aliasing: `MOVING_SS` while something changes, one `STILL_SS` image 0.3 s after the last change.
+- Not possible in PyBullet: reflections (metal looks satin). The gripper links slide with the fingers.
+- The 3D panel header shows the renderer of the image on screen (`OpenGL (GPU)` or `TinyRenderer (CPU)`)
+  and the images painted in the last second, counted after Tk has drawn each one (`still` = nothing
+  changed). It is a count, not a target or a refresh rate. It does not name the GPU.
+- Fallback: TinyRenderer until the first GPU image, and again if the view process ends or returns a
+  black image (reason in the activity log). A second PyBullet window on the same computer also causes
+  the fallback. A view process that hangs without ending is not detected.
+- The PyBullet window can be visible for a moment at start-up, before it is hidden.
+- Windows timer resolution is set to 1 ms for the app: smoother motion pacing, same physics steps.
+
+## Benchmark
+`bench_sim.py` (env jetarm-sim, no window) runs the GUI's `SimWorker` with a fixed workload: scene 0,
+normal light, speed 1.0, 800x500, 10 s warm-up + 60 s, 3 repetitions; scenarios idle, sort and orbit
+(30 deg/s, one command every `--orbit-ms` = 100 ms). Close other programs and use the same power mode.
+
+    python bench_sim.py --label before
+    python bench_sim.py --label before16 --scenario orbit --orbit-ms 16
+    python bench_sim.py --label after --renderer gpu --scenario sort
+    python bench_sim.py --label after16 --renderer gpu --scenario orbit --orbit-ms 16
+    python bench_sim.py --compare output/bench/before16_orbit.json output/bench/after16_orbit.json
+
+Reported: viewport / camera FPS, frame time p50/p95/p99, 1% low, render times, physics ratio, CPU (% of
+one core, this process only) and sorting results. `--renderer gpu` runs the app's real processes and
+counts the images that arrive in the GUI process; it reports no render times, CPU or correct zones. For `sort`, frame times cover only images during motion.
+Not included: Tk display cost, RAM. `--compare` refuses different workloads; the JSON records the commit
+and changed files. Laptop simulator numbers, not Jetson or robot performance.
+
 ## Limits
 - Pick and place uses a fixed constraint after a contact check, not a tuned friction grasp; IK,
   motion times, grasp depth and clearances are SIM_ONLY and say nothing about the real arm or servos.
