@@ -32,6 +32,13 @@ VIEW_CMDS = ("view", "orbit", "zoom", "size3d")
 CPU_VIEW, GPU_VIEW = "TinyRenderer (CPU)", "OpenGL (GPU)"
 
 
+def cam_text(age, moving, fps):
+    """Camera panel state. The wrist camera is not read while the robot moves: its last image is not live."""
+    if moving or age > 3.0:
+        return "FROZEN  \u00b7  %d s old" % age
+    return "LIVE  \u00b7  %s FPS  \u00b7  %.1f s old" % ("%.1f" % fps if fps else "-", age)
+
+
 class SimWorker(object):
     """Simulator + vision + controller in one thread; thread-safe command/snapshot interface."""
 
@@ -120,15 +127,16 @@ class SimWorker(object):
                     t = time.monotonic()
                     frame, dets, rej, res = self.ss.tick(self.light)
                     self.duration += time.monotonic() - t
-                    self._publish(cam=cvn.draw(frame, dets, rej, self.ss.vis.ws, self.ss.vis.fps, self.light))
+                    self._publish(cam=cvn.draw(frame, dets, rej, self.ss.vis.ws, self.ss.vis.fps, self.light), cam_t=t)
                     if self.ctl.state == "STOPPED" and self.ctl.reason == "no_valid_objects_left":
                         self._say("no valid objects left: add objects and press Start")
                 elif time.monotonic() - last_cam > 0.5 and (self._gpu() or time.monotonic() - self._view_t > 0.5):
                     # idle: live feed + vision, no controller step (not during orbit/zoom with
                     # TinyRenderer: the ~0.65 s camera render would freeze the 3D view)
                     self.sim.step(24)
+                    t = time.monotonic()
                     dets, rej, frame = self.ss.vis.step(self.sim.jetarm_camera(self.light))
-                    self._publish(cam=cvn.draw(frame, dets, rej, self.ss.vis.ws, self.ss.vis.fps, self.light))
+                    self._publish(cam=cvn.draw(frame, dets, rej, self.ss.vis.ws, self.ss.vis.fps, self.light), cam_t=t)
                     last_cam = time.monotonic()
                 else:
                     time.sleep(0.03)
@@ -245,7 +253,7 @@ class SimWorker(object):
         if time.monotonic() - self._last3d > 0.1:
             self._publish()
 
-    def _publish(self, cam=None):
+    def _publish(self, cam=None, cam_t=None):
         now = time.monotonic()
         img3d = None
         ad, ctl = self.ss.adapter, self.ctl
@@ -288,7 +296,7 @@ class SimWorker(object):
             "joints": [round(v, 2) for v in self.sim.joints(self.sim.arm)], "error": self.error}
         upd = dict(status=status, stats=stats)
         if cam is not None:
-            upd["cam"] = cam
+            upd.update(cam=cam, cam_t=cam_t)  # with its capture time (monotonic: the same clock in every process)
         if img3d is not None:
             upd["view3d"] = img3d
         with self.lock:
@@ -334,8 +342,9 @@ class SimProcess(object):
         return self
 
     def send(self, cmd, arg=None):
-        self.cmds.put((cmd, arg))
-        if self.view and cmd in VIEW_CMDS:
+        if cmd != "quality":  # graphics preset: GPU view only
+            self.cmds.put((cmd, arg))
+        if self.view and cmd in VIEW_CMDS + ("quality",):
             self.view.cmds.put((cmd, arg))
 
     def stop(self):
@@ -404,7 +413,7 @@ class App(object):
         self.font = lambda size=10, weight="normal": ("Segoe UI", size, weight)
         root.title("JetArm Sorting Simulator - SIMULATION ONLY")
         root.configure(bg=BG)
-        root.minsize(1024, 680)
+        root.minsize(1160, 680)
         st = ttk.Style(root)
         st.theme_use("clam")
         st.configure("TCombobox", fieldbackground=PANEL2, background=PANEL2, foreground=TEXT, arrowcolor=TEXT,
@@ -465,8 +474,10 @@ class App(object):
         right.grid(row=1, column=1, sticky="nsew", padx=(6, 12), pady=(10, 6))
         right.columnconfigure(0, weight=1)
         right.rowconfigure(0, weight=1)
-        ccam, bodycam = self._card(right, "OpenCV  \u00b7  Virtual Wrist Camera", "LAB + contour  \u00b7  ORB + NCC")
+        ccam, bodycam = self._card(right, "OpenCV  \u00b7  Virtual Wrist Camera", "LAB  \u00b7  ORB + NCC")
         ccam.grid(row=0, column=0, sticky="nsew")
+        self.cam_lbl = tk.Label(ccam.head, text="", bg=PANEL, fg=MUTED, font=self.font(9))
+        self.cam_lbl.pack(side="right")
         self.imgcam = tk.Label(bodycam, bg="#121519")
         self.imgcam.pack(fill="both", expand=True)
         cst, bst = self._card(right, "Robot Status")
@@ -475,7 +486,7 @@ class App(object):
         bst.columnconfigure(3, weight=1)
         self.fields = {}
         for n, key in enumerate(("Controller", "Robot", "Object", "Destination", "Pick (vision)", "Sorting time",
-                                 "Camera", "Joints")):  # two key/value pairs per row
+                                 "Light / speed", "Joints")):  # two key/value pairs per row
             r, c = n // 2, (n % 2) * 2
             tk.Label(bst, text=key, bg=PANEL, fg=MUTED, font=self.font(9), anchor="w").grid(
                 row=r, column=c, sticky="w", padx=(0 if c == 0 else 12, 8))
@@ -513,6 +524,12 @@ class App(object):
                   command=lambda v: self.w.send("speed", round(float(v), 2))).pack(side="left", padx=6)
         self.speed_lbl = tk.Label(bar, text="1.00x", bg=PANEL, fg=TEXT, font=self.font(9, "bold"), width=5)
         self.speed_lbl.pack(side="left")
+        tk.Label(bar, text="Graphics", bg=PANEL, fg=MUTED, font=self.font(9)).pack(side="left", padx=(10, 0))
+        self.quality = tk.StringVar(value="Balanced")
+        self.qbox = ttk.Combobox(bar, textvariable=self.quality, values=list(view3d.QUALITY), width=9, state="readonly",
+                                 font=self.font(9))
+        self.qbox.pack(side="left", padx=6)
+        self.qbox.bind("<<ComboboxSelected>>", lambda e: self.w.send("quality", self.quality.get()))
 
         # bottom: activity log + per-class statistics (3 colours | 4 waste categories)
         bottom = tk.Frame(root, bg=BG)
@@ -547,6 +564,7 @@ class App(object):
         self.photos, self.seq, self.drag, self.pending_orbit, self.pending_zoom = {}, -1, None, [0.0, 0.0], 1.0
         self._size_job, self.view, self._next = None, "perspective", 0.0
         self.shown, self.times3d = {}, collections.deque()  # image + panel size on screen; 3D display times
+        self.cam_times = collections.deque(maxlen=4)  # capture times of the last camera images
         self.set_view("perspective", send=False)
         root.after(self.period, self.loop)
 
@@ -643,6 +661,9 @@ class App(object):
             self.times3d.append(time.perf_counter())
         if "cam" in snap:
             self._show(self.imgcam, "cam", snap["cam"])
+            self._cam_state(snap["cam_t"], snap["status"]["robot"].startswith("moving"))
+        if self.w.view is None and str(self.qbox.cget("state")) != "disabled":
+            self.qbox.configure(state="disabled")  # TinyRenderer has no presets
         while self.times3d and t0 - self.times3d[0] > 1.0:
             self.times3d.popleft()
         if self.shown.get("3d"):  # images really shown in the last second; a still scene is not redrawn
@@ -664,6 +685,16 @@ class App(object):
             self.log.insert("end", line + "\n", tag)
             self.log.see("end")
 
+    def _cam_state(self, t, moving):
+        ts = self.cam_times
+        if not ts or ts[-1] != t:
+            if ts and t - ts[-1] > 3.0:  # a pause is not a frame interval
+                ts.clear()
+            ts.append(t)
+        text = cam_text(time.monotonic() - t, moving, (len(ts) - 1) / (ts[-1] - ts[0]) if len(ts) > 1 else 0)
+        if text != self.cam_lbl.cget("text"):
+            self.cam_lbl.configure(text=text, fg=GREEN if text.startswith("LIVE") else AMBER)
+
     def _status(self, s):
         state = s["controller"].split(" ")[0]
         self.pill.configure(text="  %s  " % state, bg=STATE_COLOR.get(state, GREEN),
@@ -675,7 +706,7 @@ class App(object):
         f["Destination"].configure(text=s["target_zone"])
         f["Pick (vision)"].configure(text=s["pick_xy"])
         f["Sorting time"].configure(text="%.1f s" % s["duration_s"])
-        f["Camera"].configure(text="%.1f FPS  \u00b7  %s light  \u00b7  %.2fx" % (s["fps"], s["light"], s["speed"]))
+        f["Light / speed"].configure(text="%s  \u00b7  %.2fx" % (s["light"], s["speed"]))
         f["Joints"].configure(text=" ".join("%+.2f" % v for v in s["joints"]))
         if s["error"]:
             f["Robot"].configure(text="ERROR %s" % s["error"], fg=RED)
@@ -692,7 +723,7 @@ def main(cfg):
     view3d.fast_timer()
     worker = SimProcess(cfg).start()
     root = tk.Tk()
-    root.geometry("1440x900")
+    root.geometry("%dx%d+0+0" % (min(1440, root.winfo_screenwidth()), min(900, root.winfo_screenheight() - 80)))  # laptop screens
     App(root, worker)
     root.mainloop()
     return 0

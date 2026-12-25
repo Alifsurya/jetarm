@@ -239,6 +239,10 @@ with the released body allowed only while opening and lifting; the `p.GUI` clien
 connected to physics server") after ~1300 steps called from the controller's adapter thread ->
 the GUI now uses `GUI_SERVER` + a `SHARED_MEMORY` client (3000 steps from a worker thread OK).
 
+## Start without a terminal
+Double-click `Start_JetArm.bat`. It looks for the Conda environment `jetarm-sim` in the usual Miniconda/Anaconda/
+Miniforge folders, activates it and starts the app; it stops with a message if that fails. It installs nothing.
+
 ## Operator GUI for the simulator (SIM-05)
 ```
 conda activate jetarm-sim
@@ -274,7 +278,8 @@ Behaviour:
 - Reset (from STOPPED/FAULT): controller IDLE, statistics and sorting time cleared, the sim operator
   moves a dropped object and the zones' objects to the bin and confirms the zones free, arm home.
 - Home (not while sorting): releases a held object, lifts the gripper straight up to the approach height keeping its opening (a Stop may leave the fingers around a block), then moves to the observe pose, with collision checks; contact with bodies already touched when Home starts is tolerated while backing away (SIM-05B review fix).
-- The camera is only read in the observe pose, so during motion the camera panel shows the last scan.
+- The camera is only read in the observe pose, so during motion the camera panel shows the last scan. Its header
+  says so: `LIVE` with the measured camera FPS and image age, or `FROZEN` with the age (robot moving, or > 3 s old).
 
 Responsiveness: PyBullet holds the Python GIL while rendering (~0.6 s per supersampled camera
 frame); with the simulator in a thread the Tk loop stalled up to 0.69 s. The GUI therefore runs
@@ -350,7 +355,17 @@ simulator process with TinyRenderer.
   from vendor photos (approximate). No Blender, no downloads. Only this view uses it: contacts, the wrist
   camera and TinyRenderer keep the old meshes. About 15 s once, then reused from `output/`; TinyRenderer
   is shown meanwhile. An official/user URDF is shown as it is.
-- Anti-aliasing: `MOVING_SS` while something changes, one `STILL_SS` image 0.3 s after the last change.
+- Graphics presets (`QUALITY`, "Graphics" in the control bar): image scale while something changes / one image
+  0.3 s after the last change / shadows. This view only: camera, OpenCV and physics are not affected. The meshes
+  are the same in all three: 9,528 -> 73,068 triangles cost only 1.5 ms per frame, pixels cost more.
+
+| Preset | Moving | Still | Shadows |
+|---|---|---|---|
+| Low | 0.75x | 1x | off |
+| Balanced (default) | 1x | 2x | on |
+| High | 1.25x | 2x | on |
+
+- The preset list is disabled while TinyRenderer draws the view after the GPU view has ended.
 - Not possible in PyBullet: reflections (metal looks satin).
 - Gripper linkage (Step 04-2, OpenGL view only, APPROXIMATE_MODEL): two parallel links per finger, one fixed
   to its gear, turn with the actual finger opening: `asin((opening - 15 mm) / 24 mm)`, gears 1:1 opposite. The
@@ -367,7 +382,11 @@ simulator process with TinyRenderer.
   black image (reason in the activity log). A second PyBullet window on the same computer also causes
   the fallback. A view process that hangs without ending is not detected.
 - The PyBullet window can be visible for a moment at start-up, before it is hidden.
-- Windows timer resolution is set to 1 ms for the app: smoother motion pacing, same physics steps.
+- Windows timer resolution is set to 1 ms for the app: smoother motion pacing, same physics steps. Windows 11 may
+  ignore this, and slow a process down, when its window is not visible; the GPU view's window is always hidden.
+  `fast_timer()` opts our processes out (`SetProcessInformation`, no Windows setting is changed). Forcing the
+  throttling made `sleep(1 ms)` take 15.3 ms and a frame 31 ms instead of 19-23. Likely, not proven, cause of the
+  occasional 23 FPS runs.
 
 ## Benchmark
 `bench_sim.py` (env jetarm-sim, no window) runs the GUI's `SimWorker` with a fixed workload: scene 0,

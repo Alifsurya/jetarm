@@ -22,7 +22,9 @@ MAX_EXTRA = 8  # unknown blocks (the area shows 3 at a time)
 _EXTRA = 15    # id, size xyz, rgba, position, quaternion
 LIGHT = [0.25, -0.8, 1.3]
 PERSPECTIVE = {"target": (0.045, -0.005, 0.085), "dist": 0.793, "yaw": 48.3, "pitch": -20.3, "fov": 32}
-MOVING_SS, STILL_SS = 1, 2  # anti-aliasing: supersampling per axis
+# Graphics presets: image scale per axis while moving / when still (> 1 = anti-aliasing), shadows. This view
+# only: the wrist camera is rendered elsewhere. Same meshes in all: triangles hardly cost time here.
+QUALITY = {"Low": (0.75, 1, 0), "Balanced": (1, 2, 1), "High": (1.25, 2, 1)}
 STILL_S = 0.3  # this long without a change = still
 MOVING_M, STILL_M = 1e-4, 1e-3  # smaller changes (m, rad) since the last sent pose are not drawn: contact
 # jitter and creep of a scene at rest, about a pixel at most
@@ -30,10 +32,19 @@ LOCK_S = 0.02  # never wait longer for a lock: its owner may have crashed
 
 
 def fast_timer():
-    """1 ms instead of ~15.6 ms sleep granularity on Windows, for this process."""
+    """1 ms instead of ~15.6 ms sleep granularity on Windows, for this process. Windows 11 may ignore that and
+    slow a process down when its window is not visible, and the view process's never is: opt out."""
     if sys.platform == "win32":
         import ctypes
+        from ctypes import wintypes
         ctypes.WinDLL("winmm").timeBeginPeriod(1)
+        k = ctypes.WinDLL("kernel32")
+        k.GetCurrentProcess.restype = wintypes.HANDLE
+        k.SetProcessInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+        # ProcessPowerThrottling: version 1, control speed (1) + timer resolution (4), throttle neither.
+        # Older Windows refuses the call: nothing changes there.
+        state = (wintypes.DWORD * 3)(1, 1 | 4, 0)
+        k.SetProcessInformation(k.GetCurrentProcess(), 4, state, ctypes.sizeof(state))
 
 
 def view_command(orbit, size, cmd, arg, named):
@@ -223,6 +234,12 @@ class GLView(object):
                                    shadowMapIntensity=0.55, **self.sim.k)
         self._materials(files, cfg2["robot"]["urdf"].startswith(os.path.abspath(files)))
         self.mirror, self.bg = Mirror(self.sim), {}
+        self.quality("Balanced")
+
+    def quality(self, name):
+        import pybullet as p
+        self.moving, self.still, self.shadow = QUALITY[name]
+        p.configureDebugVisualizer(p.COV_ENABLE_SHADOWS, self.shadow, **self.sim.k)
 
     def _materials(self, files, own_robot):
         import pybullet as p
@@ -259,7 +276,7 @@ class GLView(object):
         view = p.computeViewMatrixFromYawPitchRoll(orbit["target"], orbit["dist"], orbit["yaw"], orbit["pitch"], 0, 2)
         proj = p.computeProjectionMatrixFOV(orbit.get("fov", 45), float(w) / h, 0.03, 4.0)
         _, _, rgb, depth, _ = p.getCameraImage(
-            gw, gh, view, proj, renderer=p.ER_BULLET_HARDWARE_OPENGL, lightDirection=LIGHT, lightColor=[1, 0.985, 0.96],
+            gw, gh, view, proj, shadow=self.shadow, renderer=p.ER_BULLET_HARDWARE_OPENGL, lightDirection=LIGHT, lightColor=[1, 0.985, 0.96],
             lightAmbientCoeff=0.44, lightDiffuseCoeff=0.72, lightSpecularCoeff=0.7, flags=p.ER_NO_SEGMENTATION_MASK, **self.sim.k)
         rgb = np.reshape(np.asarray(rgb, np.uint8), (gh, gw, 4))
         if not rgb[::40, ::40, :3].any():
@@ -276,14 +293,14 @@ class GLView(object):
         depth = np.reshape(np.asarray(depth, np.float32), (gh, gw))
         img = cv2.copyTo(self.bg[gw, gh], (depth >= 0.999999).astype(np.uint8), img)  # far plane = nothing drawn
         if ss != 1:
-            img = cv2.resize(img, (w, h), interpolation=cv2.INTER_AREA)
+            img = cv2.resize(img, (w, h), interpolation=cv2.INTER_AREA if ss > 1 else cv2.INTER_LINEAR)
         clip = np.reshape(proj, (4, 4)).T.dot(np.reshape(view, (4, 4)).T)
         for z in self.sim.zones.values():
             c = project(view, proj, (w, h), _corners(z, 0.002)).mean(axis=0).astype(int)
             if not (0 <= c[0] < w and 0 <= c[1] < h):
                 continue
             q = clip.dot([z["center"][0], z["center"][1], 0.002, 1])
-            if depth[int(c[1] * ss), int(c[0] * ss)] < q[2] / q[3] / 2 + 0.5 - 0.0015:
+            if depth[min(int(c[1] * ss), gh - 1), min(int(c[0] * ss), gw - 1)] < q[2] / q[3] / 2 + 0.5 - 0.0015:
                 continue  # hidden behind the robot or an object
             label = z["zone_id"].replace("DROP_", "").replace("WASTE_", "").replace("COLOR_", "")
             (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.32, 1)
@@ -312,7 +329,10 @@ def _run(cfg, out_dir, poses, frames, cmds, msgs, state):
                     cmd, arg = cmds.get_nowait()
                 except queue.Empty:
                     break
-                orbit, size = view_command(orbit, size, cmd, arg, named)
+                if cmd == "quality":
+                    gl.quality(arg)
+                else:
+                    orbit, size = view_command(orbit, size, cmd, arg, named)
                 dirty = True
             new = poses.read(seq)
             if new:
@@ -321,10 +341,10 @@ def _run(cfg, out_dir, poses, frames, cmds, msgs, state):
             if dirty and seq:  # seq 0: no pose from the physics process yet
                 if still:
                     gl.rest(False)
-                frames.put(gl.render(orbit, size, MOVING_SS))
+                frames.put(gl.render(orbit, size, gl.moving))
                 dirty, still, t_change = False, False, time.monotonic()
             elif seq and not still and time.monotonic() - t_change > STILL_S:
-                frames.put(gl.render(orbit, size, STILL_SS))  # one sharper image, then nothing until a change
+                frames.put(gl.render(orbit, size, gl.still))  # one sharper image, then nothing until a change
                 still = True
                 gl.rest(True)
             else:

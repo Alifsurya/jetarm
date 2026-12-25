@@ -105,6 +105,12 @@ class ModelTest(unittest.TestCase):
         volume = np.einsum("ij,ij->i", t[:, 0], g).sum() / 6
         self.assertAlmostEqual(volume / ((0.02 * 0.01 - 3.14159 * 0.002 ** 2) * 0.004), 1.0, delta=0.05)
 
+    def test_camera_state_label(self):  # an old image is never shown as live
+        from simulation.app import cam_text
+        self.assertTrue(cam_text(0.4, False, 0.7).startswith("LIVE"))
+        for age, moving in ((0.4, True), (8.0, False)):
+            self.assertTrue(cam_text(age, moving, 0.7).startswith("FROZEN"))
+
     def test_view_frames_never_queue(self):
         import multiprocessing
         import numpy as np
@@ -653,6 +659,7 @@ class SimGuiTest(unittest.TestCase):  # SIM-05: worker logic (thread mode), chil
             shutil.rmtree(d, ignore_errors=True)
 
     def test_child_process_and_tk(self):
+        from simulation import view3d
         from simulation.app import App, CPU_VIEW, GPU_VIEW, SimProcess
         try:
             import tkinter as tk
@@ -672,9 +679,16 @@ class SimGuiTest(unittest.TestCase):  # SIM-05: worker logic (thread mode), chil
             shows = lambda name: _wait(lambda: (root.update(), name in app.render_lbl.cget("text"))[1], 60)
             if _wait(lambda: (root.update(), w.view is None or w.snapshot()[1].get("renderer") == GPU_VIEW)[1], 60) and w.view:
                 self.assertTrue(shows(GPU_VIEW))
+                for name in view3d.QUALITY:  # every preset draws a new image, on the GPU
+                    old = w.snapshot()[1]["view3d"]
+                    w.send("quality", name)
+                    self.assertTrue(_wait(lambda: (root.update(), w.snapshot()[1]["view3d"] is not old)[1], 20), name)
+                    self.assertEqual(w.snapshot()[1]["renderer"], GPU_VIEW)
+                self.assertRegex(app.cam_lbl.cget("text"), "LIVE|FROZEN")
                 view.terminate()  # crash of the view process -> TinyRenderer takes over
             self.assertTrue(shows(CPU_VIEW))
             self.assertIsNone(w.view)
+            self.assertEqual(str(app.qbox.cget("state")), "disabled")
             self.assertTrue(w.proc.is_alive())
             app.close()
         finally:
