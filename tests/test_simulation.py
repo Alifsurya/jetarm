@@ -366,6 +366,28 @@ class SortingSimTest(unittest.TestCase):
         self.assertEqual((r["counts"]["simulated_ok"], r["counts"]["verified_ok"]), (3, 0))
         self.assertEqual(r["known_left"], [])
 
+    def test_motion_is_eased(self):  # Step 04: no jump in speed, acceleration or gripper opening
+        from simulation.sim_adapter import ease
+        s = [ease(i / 100.0) for i in range(101)]
+        self.assertEqual((s[0], s[100]), (0.0, 1.0))
+        self.assertAlmostEqual(s[50], 0.5)
+        v = [b - a for a, b in zip(s, s[1:])]
+        self.assertGreaterEqual(min(v), 0)
+        self.assertLess(max(v[0], v[-1], v[1] - v[0], v[-2] - v[-1]), 1e-4)
+        a, sim, rows = self.ss.adapter, self.sim, []
+        a.reset()
+        sim.place(["color_red"])
+        sim.step(60)
+        xy = sim.objects["color_red"]["xy"]  # test fixture: plan a real grasp of the block
+        a.on_step = lambda: rows.append((a.phase, sim.joints(sim.grip)[0]))
+        res = a.pick_place({"class_id": "color_red", "zone_id": "DROP_COLOR_RED",
+                            "pick_pose_m": [xy[0], xy[1], 0.035], "place_pose_m": [0.064, 0.228, 0.0]})
+        a.on_step = None
+        self.assertEqual(res["status"], "ok", res["detail"])
+        speed = [abs(q[1] - p[1]) * 240 for p, q in zip(rows, rows[1:]) if p[0] == q[0] != "close"]
+        self.assertLess(max(speed), 0.1)  # m/s; was 0.54: the fingers snapped open
+        a.reset()
+
     def test_unknown_objects_left_untouched(self):
         r = self.ss.run([], [tuple(b) for b in self.sim.cfg["vision"]["unknown_blocks"]])
         self.assertEqual((r["sorted_ok"], r["unknown_left"], r["reason"]), (0, 2, "no_valid_objects_left"))

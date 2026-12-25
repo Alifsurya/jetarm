@@ -318,6 +318,26 @@ window (view presets, orbit, zoom, Start, Add, lighting, speed, Stop during moti
 refused, Reset, Home, Start -> sorted); `--eval-vision` unchanged (14/15/15/16 of 16 correct, 0 wrong,
 0 false accepts, xy error max 7.4 mm); `--headless --sort` 64/64 correct zone, 0 faults (498.8 s).
 
+## Motion profile (Step 04)
+Arm and gripper follow a minimum-jerk curve in every phase (`ease()` in `simulation/sim_adapter.py`): speed
+and acceleration are zero at both ends. The fingers open during the approach and close/release within the
+existing phase times; while a block is held the full grip command is kept. In the GUI physics steps are
+paced one by one (2 ms) instead of in bursts of about 6. IK, waypoints, phase times, physics time step and
+collision checks are unchanged. SIM_ONLY: not a motion profile of the real servos.
+
+Known limit, reach of the IK (not changed): `ik()` holds the tool as vertical as the arm can reach. Near the
+base it is vertical, at the drop zones it leans 26-30 deg. A block is held at the pick angle, so it arrives
+tilted by the difference and one edge touches down first. Measured in scene 0:
+
+| Block | Tool lean at pick | at place | Block tilt | Drop / slide at release |
+|---|---|---|---|---|
+| banana_peel | 13.8 deg | 25.9 deg | 12.1 deg | 3.7 / 2.2 mm |
+| color_red | 7.8 deg | 29.9 deg | 22.1 deg | 8.2 / 2.2 mm |
+| broken_bones | 0.0 deg | 26.7 deg | 26.7 deg | 6.6 / 6.7 mm |
+
+With broken_bones a joint 3 acceleration peak of about 110-130 rad/s2 while lowering fits this early contact.
+All blocks still land in their zone (64/64). Removing the tilt needs other IK angles or zone positions.
+
 ## GPU viewport (Step 03)
 `python simulate_3d.py --app` draws the 3D view on the GPU in a third process (`simulation/view3d.py`):
 its own PyBullet OpenGL client in a hidden window, mirroring joints, objects and unknown blocks. It
@@ -359,6 +379,12 @@ Not included: Tk display cost, RAM. `--compare` refuses different workloads; the
 and changed files. Laptop simulator numbers, not Jetson or robot performance.
 
 ## Limits
+- **OPEN, viewport sometimes runs at about 23 FPS** instead of about 45 while sorting: 3 of 16 window runs on
+  2026-12-25/26, one of them before the Step 04 motion change. The 30 FPS target is therefore met in most
+  runs, not always. In that mode frames are about 46 ms apart, also with the arm at rest; sorting stays
+  correct. Cause unknown. Tested without triggering it: window fully covered, laptop unused for up to
+  7.6 min with the display on. Not tested: display off, locked, minimized. The 3D panel header shows the
+  actual FPS: check it before a demo.
 - Virtual camera speed is **PENDING_OPTIMIZATION**: about 0.7 FPS (0.4 while sorting), target 10-15. Evidence
   and reason: [step03_visual/README.md](step03_visual/README.md).
 - Pick and place uses a fixed constraint after a contact check, not a tuned friction grasp; IK,

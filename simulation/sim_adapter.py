@@ -22,6 +22,11 @@ class _Abort(Exception):
     pass
 
 
+def ease(u):
+    """0..1 -> 0..1 with zero speed and zero acceleration at both ends (minimum jerk)."""
+    return u * u * u * (10 - 15 * u + 6 * u * u)
+
+
 class SimRobotAdapter(object):
     verified = False
     simulation = True
@@ -110,7 +115,7 @@ class SimRobotAdapter(object):
             o = self.sim.cfg["objects"]
             up = self.ik(tool[:2], max(o["color_block_size"], o["card_block_size"]) + self.c["approach_dz_m"])
             if up is not None and self.sim.joints(self.sim.arm) != self.observe[0]:
-                self._move(up, self.sim.joints(self.sim.grip)[0] / self.travel, self.c["slow_s"], "retreat")  # keep the opening
+                self._move(up, self._opened(), self.c["slow_s"], "retreat")  # keep the opening
             self._move(self.observe[0], self.observe[1], self.c["move_s"], "release")
             return {"status": "ok", "detail": "sim: at observe pose", "dropped": dropped}
         except _Abort as e:
@@ -163,12 +168,12 @@ class SimRobotAdapter(object):
         self.sim.step()
         if self.on_step:
             self.on_step()
-        if self.realtime:  # pace to wall clock (Windows sleep granularity ~15 ms)
+        if self.realtime:  # pace to wall clock, step by step: bursts of steps look like stutter
             self.t_sim = getattr(self, "t_sim", 0.0) + 1.0 / 240 / self.speed
             if not hasattr(self, "t_wall"):
                 self.t_wall = time.time() - self.t_sim
             ahead = self.t_sim - (time.time() - self.t_wall)
-            if ahead > 0.02:
+            if ahead > 0.002:
                 time.sleep(ahead)
             elif ahead < -0.5:
                 self.t_wall = time.time() - self.t_sim  # behind (rendering): do not race to catch up
@@ -176,13 +181,13 @@ class SimRobotAdapter(object):
     def _move(self, q, grip, seconds, phase):
         self.phase = phase
         q0, n = self.sim.joints(self.sim.arm), max(1, int(seconds * 240))
+        g0 = grip if self.held is not None else self._opened()  # holding: keep the full grip command
         for i in range(1, n + 1):
             if self.stop_flag.is_set() or self.halt.is_set():
                 raise _Abort("stop requested")
-            s = float(i) / n
-            s = s * s * (3 - 2 * s)
+            s = ease(float(i) / n)
             self.sim.set_arm([a + (b - a) * s for a, b in zip(q0, q)])
-            self.sim.set_gripper(grip)
+            self.sim.set_gripper(g0 + (grip - g0) * s)
             self._tick()
             if i % 4 == 0:
                 self._collisions()
@@ -192,6 +197,17 @@ class SimRobotAdapter(object):
         err = max(abs(a - b) for a, b in zip(self.sim.joints(self.sim.arm), q))
         if err > self.c["joint_tol_rad"]:
             raise _Abort("joint error %.3f rad (blocked)" % err)
+
+    def _opened(self):
+        return self.sim.joints(self.sim.grip)[0] / self.travel
+
+    def _grip(self, grip, steps):
+        """Fingers only: eased to the new opening, then settle_steps at rest."""
+        g0, n = self._opened(), max(1, steps - self.c["settle_steps"])
+        for i in range(1, steps + 1):
+            self.sim.set_gripper(g0 + (grip - g0) * ease(min(1.0, float(i) / n)))
+            self._tick()
+            self._collisions()
 
     def _collisions(self):
         """Any robot contact except base on table, the held body, fingers while closing; the held
@@ -213,10 +229,7 @@ class SimRobotAdapter(object):
 
     def _close(self):
         self.phase, self.touched = "close", set()
-        for _ in range(self.c["close_steps"]):
-            self.sim.set_gripper(0.0)
-            self._tick()
-            self._collisions()
+        self._grip(0.0, self.c["close_steps"])
         touch = [set(ct[2] for ct in p.getContactPoints(bodyA=self.sim.robot, linkIndexA=f, **self.k))
                  - {self.sim.table} for f in self.fingers]
         both = touch[0] & touch[1]
@@ -239,10 +252,7 @@ class SimRobotAdapter(object):
         p.removeConstraint(self.cst, **self.k)
         body, self.held, self.cst = self.held, None, None
         self.released = body
-        for _ in range(self.c["release_steps"]):
-            self.sim.set_gripper(grip)
-            self._tick()
-            self._collisions()
+        self._grip(grip, self.c["release_steps"])
         return body
 
     def reset(self):
