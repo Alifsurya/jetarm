@@ -308,7 +308,9 @@ both camera variants), the official map and Waste Card sheet; no new download.
 - Performance: 3D frames at most every 0.1 s plus the render time (~0.12-0.18 s at 800x500), only
   while sorting, moving or after a view change, otherwise every 2 s; orbit/zoom/speed are applied
   during motion (adapter step hook), other commands wait for the end of the cycle (Stop acts at once).
-  Measured: Tk loop gap <= 0.08 s.
+  Measured: Tk loop gap <= 0.08 s. When idle, the camera panel pauses while the 3D view is being
+  orbited/zoomed (until 0.5 s after the last view command), so the ~0.65 s camera render does not
+  freeze the 3D view; scans while sorting are unchanged.
 
 Checked (2026-12-24, laptop, jetarm-sim): before/after renders front, side, top-down and GUI
 screenshots inspected by Claude (not by the owner); every control driven by script in the real

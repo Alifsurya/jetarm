@@ -39,7 +39,7 @@ class SimWorker(object):
         self.alive, self.ready, self.error = True, threading.Event(), None
         self.halt = halt or threading.Event()  # set by Stop from the GUI; checked every physics step
         self.duration, self.ev_seen, self.ev0 = 0.0, 0, 0
-        self._last3d = 0.0
+        self._last3d = self._view_t = 0.0  # last 3D render end; last 3D-view command
         self.ss = self.ctl = None
         self.thread = threading.Thread(target=self._main, name="sim_worker")
         self.thread.daemon = True
@@ -107,7 +107,9 @@ class SimWorker(object):
                     self._publish(cam=cvn.draw(frame, dets, rej, self.ss.vis.ws, self.ss.vis.fps, self.light))
                     if self.ctl.state == "STOPPED" and self.ctl.reason == "no_valid_objects_left":
                         self._say("no valid objects left: add objects and press Start")
-                elif time.monotonic() - last_cam > 0.5:  # idle: live feed + vision, no controller step
+                elif time.monotonic() - last_cam > 0.5 and time.monotonic() - self._view_t > 0.5:
+                    # idle: live feed + vision, no controller step (not during orbit/zoom: the ~0.65 s
+                    # camera render would freeze the 3D view)
                     self.sim.step(24)
                     dets, rej, frame = self.ss.vis.step(self.sim.jetarm_camera(self.light))
                     self._publish(cam=cvn.draw(frame, dets, rej, self.ss.vis.ws, self.ss.vis.fps, self.light))
@@ -142,6 +144,8 @@ class SimWorker(object):
             self.speed = self.ss.adapter.speed = float(arg)
         else:
             return False
+        if cmd != "speed":
+            self._view_t = time.monotonic()  # idle camera waits while the operator moves the 3D view
         self._dirty = True
         return True
 
