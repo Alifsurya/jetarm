@@ -146,7 +146,11 @@ class Mirror(object):
     """Applies pose vectors to a JetArmSim that is only displayed; sends only what changed."""
 
     def __init__(self, sim):
+        import pybullet as p
         self.sim, self.last, self.extra = sim, None, {}
+        names = {p.getJointInfo(sim.robot, j, **sim.k)[12].decode(): j for j in range(p.getNumJoints(sim.robot, **sim.k))}
+        self.linkage = {f: [names[n] for n in links if n in names]  # none in an official/user URDF
+                        for f, links in zip(sim.grip, display_model.LINKAGE)}
 
     def apply(self, v):
         import pybullet as p
@@ -155,6 +159,8 @@ class Mirror(object):
         for i, j in enumerate(joints):
             if v[i] != last[i]:
                 p.resetJointState(sim.robot, j, v[i], **sim.k)
+                for link in self.linkage.get(j, ()):
+                    p.resetJointState(sim.robot, link, display_model.link_angle(v[i]), **sim.k)
         i = len(joints)
         for o in sim.objects.values():
             if v[i:i + 7] != last[i:i + 7]:

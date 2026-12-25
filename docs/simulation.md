@@ -351,7 +351,15 @@ simulator process with TinyRenderer.
   camera and TinyRenderer keep the old meshes. About 15 s once, then reused from `output/`; TinyRenderer
   is shown meanwhile. An official/user URDF is shown as it is.
 - Anti-aliasing: `MOVING_SS` while something changes, one `STILL_SS` image 0.3 s after the last change.
-- Not possible in PyBullet: reflections (metal looks satin). The gripper links slide with the fingers.
+- Not possible in PyBullet: reflections (metal looks satin).
+- Gripper linkage (Step 04-2, OpenGL view only, APPROXIMATE_MODEL): two parallel links per finger, one fixed
+  to its gear, turn with the actual finger opening: `asin((opening - 15 mm) / 24 mm)`, gears 1:1 opposite. The
+  simulated fingers move straight, link pins move on an arc: vertical slots in the finger plates take up the
+  5.3 mm difference. Compared with the vendor renders (`01.B0pgJLYj.webp`,
+  `1.1.BqbRMBsB.webp`): same principle (two meshed gears, parallel links, opposite rotation), but there the
+  geared lever is the outer link, the rod the inner one, and nothing is slotted. That layout does not fit the
+  straight 30 mm finger travel of SIM-04 without cutting a held block. Dimensions are estimates.
+  TinyRenderer draws the old gripper without turning links: that model is also what the wrist camera sees.
 - The 3D panel header shows the renderer of the image on screen (`OpenGL (GPU)` or `TinyRenderer (CPU)`)
   and the images painted in the last second, counted after Tk has drawn each one (`still` = nothing
   changed). It is a count, not a target or a refresh rate. It does not name the GPU.

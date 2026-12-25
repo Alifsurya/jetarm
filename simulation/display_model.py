@@ -320,6 +320,18 @@ PALM_Z = 0.028       # finger joints above the gripper link (model.build_urdf)
 ARM_W = 0.040        # x size of an arm body
 FORK_Y = 0.0242      # centre plane of the outer fork plates
 BODY_Y = 0.0208      # centre plane of the inner body plates
+# Gripper linkage (display only, approximate): each finger hangs on two parallel links, one geared.
+LINK = 0.024         # pivot to pin
+SWING = 0.015        # half the finger travel: the links swing evenly to both sides
+GEAR, ROD = (0.0125, 0.0165), (0.0258, 0.0248)  # pivots (|y|, z) in the gripper link
+GEAR_X = -0.0076     # depth layers, back to front: gears + right plate, right links, left links, left plate
+PLATE_X, LINK_X = {-1: -0.0076, 1: -0.0155}, {-1: -0.0103, 1: -0.0129}
+LINKAGE = (("r_gear", "r_rod"), ("l_gear", "l_rod"))  # driven by the right / left finger
+
+
+def link_angle(opening):
+    """Angle (rad, + = outwards) that keeps the link pins on a finger opened by this much (m)."""
+    return math.asin(max(-1.0, min(1.0, (opening - SWING) / LINK)))
 
 
 def rosette(m, y, z, s):
@@ -555,28 +567,22 @@ def gear_outline(cy, cz, phase, rp=0.0125, teeth=18):
 
 
 def gripper():
-    """Palm with the two meshed gears on the camera side and the gripper servo behind it."""
+    """Palm plates with the link pivots on the camera side and the gripper servo behind them."""
     m = Mesh()
-    m.lathe([(0.0135, 0), (0.0135, 0.0030), (0.0125, 0.0040), (0, 0.0040)], (0, 0, 0), mat="blackmetal", n=28)
+    m.lathe([(0.0135, 0), (0.0135, 0.0020), (0.0127, 0.0028), (0, 0.0028)], (0, 0, 0), mat="blackmetal", n=28)
     m.lathe([(0.0098, -0.0085), (0.0098, -0.0012), (0.0135, 0)], mat="plastic", n=28)  # neck to the wrist servo
     m.lathe([(0.0104, -0.0052), (0.0104, -0.0036)], mat="silver", n=28)
     for k in range(4):
         a = math.pi * k / 2 + math.pi / 4
-        m.lathe([(0.0017, 0), (0.0017, 0.0008), (0, 0.0012)], (0.0095 * math.cos(a), 0.0095 * math.sin(a), 0.004), mat="silver", n=10)
+        m.lathe([(0.0014, 0), (0.0014, 0.0004), (0, 0.0006)], (0.0095 * math.cos(a), 0.0095 * math.sin(a), 0.0028), mat="silver", n=10)
     zc = 0.0165
-    plate = fillet([(-0.011, 0.0035), (0.011, 0.0035), (0.0235, 0.010), (0.0245, 0.021), (0.014, 0.0305), (-0.014, 0.0305),
-                    (-0.0245, 0.021), (-0.0235, 0.010)], 0.004)
+    plate = fillet([(-0.011, 0.0022), (0.011, 0.0022), (0.0235, 0.010), (0.0290, 0.0200), (0.0290, 0.0285), (0.014, 0.0305),
+                    (-0.014, 0.0305), (-0.0290, 0.0285), (-0.0290, 0.0200), (-0.0235, 0.010)], 0.004)
     for x in (-0.0050, 0.0062):
         m.prism(plate, 0.0022, "yz", (x, 0, 0), "blackmetal", bevel=0.0005)
     m.box((0.0085, 0.034, 0.018), (0.0006, 0, zc), "plastic", 0.0006)
-    for s, ph in ((1, 0.0), (-1, 0.5 + 0.5 * (18 % 2))):
-        m.prism(gear_outline(s * 0.0125, zc, ph if s < 0 else 0.0), 0.0026, "yz", (-0.0076, 0, 0), "plastic", bevel=0.0003)
-        m.lathe([(0.0052, 0), (0.0052, 0.0008), (0.0046, 0.0012), (0, 0.0012)], (-0.0089, s * 0.0125, zc), (-1, 0, 0), "blackmetal", 20)
-        m.screw((-0.0101, s * 0.0125, zc), (-1, 0, 0), 0.0024)
-        for k in range(3):
-            a = 2 * math.pi * k / 3 + (0.5 if s > 0 else 2.6)
-            m.hole((-0.0089, s * 0.0125 + 0.0078 * math.cos(a), zc + 0.0078 * math.sin(a)), (-1, 0, 0), 0.0013)
-        m.screw((-0.0061, s * 0.0205, 0.0250), (-1, 0, 0), 0.0017)
+    for s in (1, -1):  # posts of the outer links
+        m.lathe([(0.0015, 0), (0.0015, -0.0061 - LINK_X[s] - 0.0012)], (-0.0061, s * ROD[0], ROD[1]), (-1, 0, 0), "silver", 14)
     # servo, long side along z
     m.box((0.0235, 0.022, 0.034), (0.0245, 0.004, 0.0165), "plastic", 0.0010, 0.0015)
     m.box((0.0060, 0.0226, 0.0346), (0.0255, 0.004, 0.0165), "blackmetal", 0.0005, 0.001)
@@ -590,24 +596,47 @@ def gripper():
 def finger(side):
     """Finger: inner face at 3 mm towards the centre (= the simulator's contact box), 40 mm long."""
     m = Mesh()
-    out = fillet([(-0.0030, 0.0405), (-0.0030, 0.0225), (0.0022, 0.0135), (0.0030, 0.0040), (0.0125, 0.0040), (0.0130, 0.0120),
+    out = fillet([(-0.0026, 0.0405), (-0.0026, 0.0225), (0.0022, 0.0135), (0.0030, 0.0040), (0.0125, 0.0040), (0.0130, 0.0120),
                   (0.0105, 0.0215), (0.0052, 0.0300), (0.0042, 0.0405)], 0.0018)
     y = lambda pts: [(side * a, b) for a, b in pts]
     m.prism(y(out), 0.0125, "yz", (0, 0, 0), "plastic", bevel=0.0010)
-    pad = fillet([(-0.0034, 0.0395), (-0.0034, 0.0240), (-0.0022, 0.0240), (-0.0022, 0.0395)], 0.0002, 1)
+    pad = fillet([(-0.0030, 0.0395), (-0.0030, 0.0240), (-0.0018, 0.0240), (-0.0018, 0.0395)], 0.0002, 1)
     m.prism(y(pad), 0.0105, "yz", (0, 0, 0), "rubber", bevel=0.0001)
-    knuckle = fillet([(0.0010, -0.0060), (0.0110, -0.0060), (0.0150, 0.0020), (0.0120, 0.0190), (0.0050, 0.0190), (0.0020, 0.0060)], 0.0030)
-    far = 0.0030 if side > 0 else 0.0  # the two sides' bars slide past each other in different layers
-    for x, sx in ((-0.0076, -1), (0.0076, 1)):
-        m.prism(y(knuckle), 0.0026, "yz", (x, 0, 0), "blackmetal", bevel=0.0005)
-        for a, b in ((0.0075, -0.0005), (0.0088, 0.0145)):
-            m.lathe([(0.0034, 0), (0.0034, 0.0006), (0.0030, 0.0010), (0, 0.0010)], (x + sx * 0.0013, side * a, b), (sx, 0, 0), "plastic", 16)
-            m.screw((x + sx * 0.0023, side * a, b), (sx, 0, 0), 0.0021)
-    x = -0.0112 - far
-    for p, q in (((0.0075, -0.0005), (-0.0170, -0.0135)), ((0.0088, 0.0145), (-0.0140, 0.0015))):  # parallel links
-        m.prism(y(slot(q, p, 0.0030)), 0.0022, "yz", (x, 0, 0), "blackmetal", bevel=0.0005)
-        for a, b in (p, q):
-            m.screw((x - 0.0011, side * a, b), (-1, 0, 0), 0.0021)
+    knuckle = fillet([(0.0010, 0.0032), (0.0125, 0.0032), (0.0140, 0.0080), (0.0120, 0.0190), (0.0050, 0.0190), (0.0010, 0.0100)], 0.0025)
+    m.prism(y(knuckle), 0.0026, "yz", (0.0076, 0, 0), "blackmetal", bevel=0.0005)  # rear plate, above the palm plate
+    for a, b in ((0.0045, 0.0065), (0.0088, 0.0145)):
+        m.screw((0.0089, side * a, b), (1, 0, 0), 0.0021)
+    # front plate with one slot per link pin
+    x, pins = PLATE_X[side], [(py - SWING - 0.006, pz - PALM_Z + LINK) for py, pz in (GEAR, ROD)]
+    plate = fillet([(-0.0112, 0.0045), (0.0095, 0.0045), (0.0115, 0.0120), (0.0085, 0.0290), (0.0005, 0.0290), (0.0005, 0.0152),
+                    (-0.0112, 0.0152)], 0.0020)
+    drop = LINK - math.sqrt(LINK ** 2 - SWING ** 2)  # the pin runs on an arc, the finger on a line
+    m.prism(y(plate), 0.0022, "yz", (x, 0, 0), "blackmetal", bevel=0.0004,
+            holes=[y(slot((a, b - drop), (a, b), 0.00125)) for a, b in pins])
+    if x < -0.0100:  # outer layer: spacer to the finger, above the links
+        m.box((0.0083, 0.0040, 0.0040), (-0.0104, side * 0.0030, 0.0263), "plastic", 0.0003)
+    m.screw((x - 0.0011, side * 0.0040, 0.0263), (-1, 0, 0), 0.0017)
+    return m
+
+
+def link(side, geared):
+    """Link upright on its pivot (angle 0), pin at LINK; the driving link is one piece with its gear."""
+    m, x = Mesh(), LINK_X[side]
+    m.prism(slot((0, 0), (0, LINK), 0.0022), 0.0022, "yz", (x, 0, 0), "blackmetal", bevel=0.0004)
+    m.screw((x - 0.0011, 0, 0), (-1, 0, 0), 0.0021)
+    if side < 0:  # pin backwards into the slot; flat head, the other side's link passes in front
+        m.lathe([(0.0011, 0), (0.0011, 0.0026), (0, 0.0026)], (x + 0.0011, 0, LINK), (1, 0, 0), "silver", 12)
+        m.lathe([(0.0014, 0), (0.0014, 0.0002), (0, 0.0002)], (x - 0.0011, 0, LINK), (-1, 0, 0), "silver", 12)
+    else:  # pin forwards through the slot
+        m.lathe([(0.0011, 0), (0.0011, 0.0028)], (x - 0.0011, 0, LINK), (-1, 0, 0), "silver", 12)
+        m.screw((x - 0.0039, 0, LINK), (-1, 0, 0), 0.0019)
+    if geared:
+        m.prism(gear_outline(0, 0, 0.0 if side > 0 else 0.5), 0.0024, "yz", (GEAR_X, 0, 0), "plastic", bevel=0.0003,
+                holes=[circle(0.0034)], grid=0.004)  # open below the hub: no hidden dark corners in the shading
+        m.lathe([(0.0035, 0), (0.0035, GEAR_X - x - 0.0023)], (GEAR_X - 0.0012, 0, 0), (-1, 0, 0), "blackmetal", 20)
+        for k in range(3):
+            a = 2 * math.pi * k / 3 - math.pi / 2
+            m.hole((GEAR_X - 0.0012, 0.0078 * math.cos(a), 0.0078 * math.sin(a)), (-1, 0, 0), 0.0013)
     return m
 
 
@@ -662,6 +691,9 @@ def _urdf(cfg, parts):
     joint("gripper_mount", "fixed", "link5", "gripper_servo_link", (0, 0, 0.008))
     joint(g[0], "prismatic", "gripper_servo_link", "r_finger", (0, -0.006, palm), "0 -1 0")
     joint(g[1], "prismatic", "gripper_servo_link", "l_finger", (0, 0.006, palm), "0 1 0")
+    for names, s in zip(LINKAGE, (-1, 1)):
+        for name, (y, z) in zip(names, (GEAR, ROD)):
+            joint(name + "_joint", "revolute", "gripper_servo_link", name, (0, s * y, z), "%d 0 0" % -s)
     return '<?xml version="1.0"?>\n<robot name="jetarm_display">\n%s\n</robot>\n' % "\n".join(rows)
 
 
@@ -685,6 +717,8 @@ def build(cfg, out_dir):
     parts = {"base_link": base(), "link1": link1(a["shoulder_height"]), "link2": arm(a["upper_arm"]), "link3": arm(a["forearm"]),
              "link4": wrist(a["wrist"], offset), "link5": None, "gripper_servo_link": gripper(), "r_finger": finger(-1),
              "l_finger": finger(1)}
+    for names, s in zip(LINKAGE, (-1, 1)):
+        parts.update((name, link(s, name == names[0])) for name in names)
     for name, mesh in parts.items():
         if mesh is not None:
             bake(mesh, os.path.join(out, "meshes", name + ".obj"), 0.0 if name == "base_link" else None)

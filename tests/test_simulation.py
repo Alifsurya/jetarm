@@ -533,6 +533,77 @@ class SimGuiTest(unittest.TestCase):  # SIM-05: worker logic (thread mode), chil
         finally:
             w.close()
 
+    def test_gripper_linkage(self):  # GPU view: links follow the fingers, no part cuts another or a held block
+        import numpy as np
+        import pybullet as p
+        from simulation import display_model as D, view3d
+        from simulation.world import JetArmSim
+        cfg, d = model.load_config(), tempfile.mkdtemp()
+        sim = JetArmSim(view3d.display_config(cfg, d)[0], out_dir=d)
+        mesh = {"gripper_servo_link": D.gripper(), "r_finger": D.finger(-1), "l_finger": D.finger(1)}
+        for names, s in zip(D.LINKAGE, (-1, 1)):
+            mesh.update((n, D.link(s, n == names[0])) for n in names)
+        index = {p.getJointInfo(sim.robot, j, **sim.k)[12].decode(): j for j in range(p.getNumJoints(sim.robot, **sim.k))}
+        tris = {n: np.asarray(m.p).reshape(-1, 3, 3) for n, m in mesh.items()}
+        solids = {}
+
+        def solid(n, t):  # one PyBullet client per part, rays are moved into its frame
+            path = os.path.join(d, "part.obj")
+            with open(path, "w") as f:
+                f.write("".join("v %.7f %.7f %.7f\n" % tuple(v) for v in t.reshape(-1, 3)))
+                f.write("".join("f %d %d %d\n" % (i, i + 1, i + 2) for i in range(1, 3 * len(t), 3)))
+            c = solids[n] = p.connect(p.DIRECT)
+            p.setPhysicsEngineParameter(enableFileCaching=0, physicsClientId=c)
+            p.createMultiBody(0, p.createCollisionShape(p.GEOM_MESH, fileName=path, flags=p.GEOM_FORCE_CONCAVE_TRIMESH,
+                                                        physicsClientId=c), physicsClientId=c)
+
+        def cuts(a, b, pose):  # edges of a through the surface of b
+            (pa, ra), (pb, rb) = pose[a], pose[b]
+            q = ((tris[a].dot(ra.T) + pa) - pb).dot(rb)
+            s, e = q.reshape(-1, 3), q[:, [1, 2, 0]].reshape(-1, 3)
+            lo, hi = tris[b].min(axis=(0, 1)), tris[b].max(axis=(0, 1))
+            near = ((np.maximum(s, e) > lo) & (np.minimum(s, e) < hi)).all(axis=1)
+            s, e, n = s[near].tolist(), e[near].tolist(), 0
+            for i in range(0, len(s), 16000):
+                n += sum(h[0] >= 0 for h in p.rayTestBatch(s[i:i + 16000], e[i:i + 16000], physicsClientId=solids[b]))
+            return n
+        try:
+            for n, t in tris.items():
+                solid(n, t)
+            c, travel = cfg["sorting"], cfg["robot"]["gripper_open_m"][0]
+            sizes = sorted(set(s["size"] for s in model.object_specs(cfg)[0]))
+            mirror, arm = view3d.Mirror(sim), [0.0] * len(sim.arm)
+            rest = [0.0] * (7 * len(sim.objects)) + [-1.0] * (view3d._EXTRA * view3d.MAX_EXTRA)
+            for i in range(len(sim.objects)):
+                rest[7 * i + 6] = 1.0
+            for opening, size in [(travel * i / 10, None) for i in range(11)] + [(s / 2 - 0.003, s) for s in sizes]:
+                mirror.apply(arm + [opening] * 2 + rest)
+                pose = {}
+                for n in mesh:
+                    pos, orn = p.getLinkState(sim.robot, index[n], computeForwardKinematics=True, **sim.k)[4:6]
+                    pose[n] = np.array(pos), np.reshape(p.getMatrixFromQuaternion(orn), (3, 3))
+                for (gear, rod), finger, side in zip(D.LINKAGE, ("r_finger", "l_finger"), (-1, 1)):
+                    for n, (y, z) in ((gear, D.GEAR), (rod, D.ROD)):  # pin seen from the finger: only up/down in its slot
+                        pin = (pose[n][0] + pose[n][1].dot([0, 0, D.LINK]) - pose[finger][0]).dot(pose[finger][1])
+                        self.assertAlmostEqual(side * pin[1], y - D.SWING - 0.006, delta=1e-4)
+                        self.assertTrue(-0.0054 < pin[2] - (z + D.LINK - D.PALM_Z) < 1e-4, (opening, n))
+                names = list(mesh)
+                if size:  # block between the fingers, as deep as the simulator grasps it
+                    depth = size - max(c["fingertip_z_m"], size - c["grasp_depth_m"])
+                    b = D.Mesh().box((size - 1e-4, size - 1e-4, size), (0, 0, D.PALM_Z + 0.040 - depth + size / 2), bevel=0)
+                    tris["block"], pose["block"] = np.asarray(b.p).reshape(-1, 3, 3), pose["gripper_servo_link"]
+                    if "block" in solids:
+                        p.disconnect(solids["block"])
+                    solid("block", tris["block"])
+                    names.append("block")
+                bad = [(a, b, n) for a in names for b in names if a != b for n in [cuts(a, b, pose)] if n]
+                self.assertEqual(bad, [], "opening %.1f mm" % (opening * 1000))
+        finally:
+            for k in solids.values():
+                p.disconnect(k)
+            sim.close()
+            shutil.rmtree(d, ignore_errors=True)
+
     def test_view_mirrors_poses(self):  # physics scene -> shared memory -> displayed scene (no window)
         import multiprocessing
         import pybullet as p
