@@ -269,11 +269,13 @@ activity log (results with adapter failure detail, rejections, state reasons, st
 operator actions). Images follow the window size.
 
 Behaviour:
+- Closing the window, or killing the GUI process, also ends the simulator and view processes.
 - Opens IDLE with SIM-03 scene 0 (3 objects); nothing moves until Start.
 - Start: automatic sorting (SIM-04 loop) until `no_valid_objects_left`; Start again after adding
   objects begins a new run (controller reset of the processed-position memory first). Start while
   running is ignored; in FAULT it is refused.
-- Stop: sets the adapter halt flag at once (checked every physics step, gripper motion included, from the GUI process via a
+- Stop: sets the adapter halt flag at once (checked every physics step, gripper motion included, and between the
+  strips of a camera picture, from the GUI process via a
   `multiprocessing.Event`), then the controller stops. A stop during a cycle aborts the motion where
   it is (tested: joints change < 0.02 rad afterwards), records the cycle as failed
   ("stop requested during <phase>") and latches FAULT until Reset. Software stop of the simulation,
@@ -317,8 +319,8 @@ both camera variants), the official map and Waste Card sheet; no new download.
   while sorting, moving or after a view change, otherwise every 2 s; orbit/zoom/speed are applied
   during motion (adapter step hook), other commands wait for the end of the cycle (Stop acts at once).
   Measured: Tk loop gap <= 0.08 s. When idle, the camera panel pauses while the 3D view is being
-  orbited/zoomed (until 0.5 s after the last view command), so the ~0.65 s camera render does not
-  freeze the 3D view; scans while sorting are unchanged.
+  orbited/zoomed (until 0.5 s after the last view command; with the GPU view it only slows to 2 per second), so the
+  ~0.65 s camera render does not freeze the 3D view; scans while sorting are unchanged.
 
 Checked (2026-12-24, laptop, jetarm-sim): before/after renders front, side, top-down and GUI
 screenshots inspected by Claude (not by the owner); every control driven by script in the real
@@ -387,9 +389,8 @@ simulator process with TinyRenderer.
 - The PyBullet window can be visible for a moment at start-up, before it is hidden.
 - Windows timer resolution is set to 1 ms for the app: smoother motion pacing, same physics steps. Windows 11 may
   ignore this, and slow a process down, when its window is not visible; the GPU view's window is always hidden.
-  `fast_timer()` opts our processes out (`SetProcessInformation`, no Windows setting is changed). Forcing the
-  throttling made `sleep(1 ms)` take 15.3 ms and a frame 31 ms instead of 19-23. Likely, not proven, cause of the
-  occasional 23 FPS runs.
+  `fast_timer()` opts our processes out (`SetProcessInformation`, no Windows setting is changed). Without it in the
+  GUI and view processes the view runs at 23 FPS (reproduced).
 
 ## Benchmark
 `bench_sim.py` (env jetarm-sim, no window) runs the GUI's `SimWorker` with a fixed workload: scene 0,
@@ -409,14 +410,13 @@ Not included: Tk display cost, RAM. `--compare` refuses different workloads; the
 and changed files. Laptop simulator numbers, not Jetson or robot performance.
 
 ## Limits
-- **OPEN, viewport sometimes runs at about 23 FPS** instead of about 45 while sorting: 3 of 16 window runs on
-  2026-12-25/26, one of them before the Step 04 motion change. The 30 FPS target is therefore met in most
-  runs, not always. In that mode frames are about 46 ms apart, also with the arm at rest; sorting stays
-  correct. Cause unknown. Tested without triggering it: window fully covered, laptop unused for up to
-  7.6 min with the display on. Not tested: display off, locked, minimized. The 3D panel header shows the
-  actual FPS: check it before a demo.
-- Virtual camera speed is **PENDING_OPTIMIZATION**: about 0.7 FPS (0.4 while sorting), target 10-15. Evidence
-  and reason: [step03_visual/README.md](step03_visual/README.md).
+- Viewport at about 23 FPS (3 of 16 runs up to 2026-12-26): caused by Windows ignoring the 1 ms timer for the GUI
+  and view processes. Forcing that gives 23.0 FPS again; `fast_timer()` opts out and a test guards it.
+- Wrist camera while the robot rests: about 10-12 FPS (9.5-11 on battery), of which most pictures reuse unchanged pixels. A full picture
+  still takes ~0.65 s; only the windows around changed blocks are drawn again. Blocks creeping less than half a pixel
+  are not redrawn. During motion the camera is not read. With the `shadow` preset every change needs the full
+  picture in one piece, so Stop pressed just then (robot at rest) can take ~0.7 s to show.
+- Results, before/after and unmet targets: [step07_release/README.md](step07_release/README.md).
 - Pick and place uses a fixed constraint after a contact check, not a tuned friction grasp; IK,
   motion times, grasp depth and clearances are SIM_ONLY and say nothing about the real arm or servos.
 - The sim operator empties zones; a real run needs the person to confirm empty zones (existing rule).

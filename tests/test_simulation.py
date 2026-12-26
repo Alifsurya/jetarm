@@ -329,6 +329,37 @@ class VirtualCameraTest(unittest.TestCase):
         for g, t in self.before.items():
             self.assertEqual(os.path.getmtime(os.path.join(ROOT, g)), t)
 
+    def test_camera_partial_render(self):  # only changed windows are drawn again: must equal a full render
+        import numpy as np
+        sim, names = self.sim, ["umbrella", "plate", "color_red"]
+        sim.reset_pose(sim.cfg["cameras"]["jetarm"]["observe_pose_rad"], 0.0)
+        sim.step(240)  # arm at rest and no frame of another test: tiny joint changes are ignored on purpose
+        sim._cam = {}
+
+        def same(light):
+            got = sim.jetarm_camera(light)
+            kept, sim._cam = sim._cam, {}
+            full = sim.jetarm_camera(light).astype(int)
+            sim._cam = kept
+            return (np.abs(got - full).max(axis=2) > 1).sum()  # pixels; one or two may round differently at an edge
+        for light in ("normal", "shadow"):
+            sim.place(names)
+            sim.jetarm_camera(light)
+            sim.step(60)  # settle
+            self.assertLessEqual(same(light), 5)
+            sim.place(["marker", "color_blue"], extra=[(0.03, [0.85, 0.75, 0.1, 1])])  # moved, gone, new
+            self.assertLessEqual(same(light), 5)
+            b = sim.objects["marker"]["body"]
+            pos, orn = pybullet.getBasePositionAndOrientation(b, **sim.k)
+            pybullet.resetBasePositionAndOrientation(b, [pos[0] + 0.01, pos[1], pos[2]], [0, 0, 0.1, 0.995], **sim.k)
+            self.assertLessEqual(same(light), 5)
+        a = sim.jetarm_camera("normal")
+        a[:] = 0  # the caller's copy
+        self.assertTrue(sim.jetarm_camera("normal").any())
+        sim.reset_pose(sim.cfg["cameras"]["jetarm"]["observe_pose_rad"], 0.6)  # robot moved: everything
+        self.assertLessEqual(same("normal"), 5)
+        sim.reset_pose(sim.cfg["cameras"]["jetarm"]["observe_pose_rad"], 0.0)
+
     def test_umbrella_print_is_not_a_red_block(self):  # a red patch on the card was picked as color_red
         if not self.cards:
             self.skipTest("card reference sheet missing")
@@ -506,6 +537,12 @@ class SortingSimTest(unittest.TestCase):
         a.reset()
 
 
+def _running(pid):
+    if sys.platform != "win32":
+        return os.path.isdir("/proc/%d" % pid)
+    return str(pid) in subprocess.check_output(["tasklist", "/FI", "PID eq %d" % pid, "/NH"], text=True)
+
+
 def _wait(cond, timeout):
     import time
     t = time.time()
@@ -518,6 +555,38 @@ def _wait(cond, timeout):
 
 @unittest.skipUnless(HAVE_PB, "pybullet not installed (laptop-only, requirements-sim.txt)")
 class SimGuiTest(unittest.TestCase):  # SIM-05: worker logic (thread mode), child process, Tk smoke
+    @unittest.skipUnless(sys.platform == "win32", "Windows power throttling")
+    def test_fast_timer_refuses_throttling(self):  # else Windows may cut the view to 23 FPS
+        import ctypes
+        from ctypes import wintypes
+        from simulation import view3d
+        view3d.fast_timer()
+        k, state = ctypes.WinDLL("kernel32"), (wintypes.DWORD * 3)(1, 0, 0)
+        k.GetCurrentProcess.restype = wintypes.HANDLE
+        k.GetProcessInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+        if not k.GetProcessInformation(k.GetCurrentProcess(), 4, state, ctypes.sizeof(state)):
+            self.skipTest("this Windows has no power throttling")
+        self.assertEqual(list(state), [1, 5, 0])  # speed and timer: controlled by us, not throttled
+
+    def test_no_process_left_when_gui_is_killed(self):
+        code = ("import sys, time\nsys.path.insert(0, %r)\nfrom simulation import model\n"
+                "from simulation.app import SimProcess\nif __name__ == '__main__':\n"
+                "    w = SimProcess(model.load_config(), gpu=False).start()\n"
+                "    while 'status' not in w.snapshot()[1]: time.sleep(0.1)\n"
+                "    print('PID', w.proc.pid, flush=True)\n    time.sleep(60)\n" % ROOT)
+        path = os.path.join(tempfile.mkdtemp(), "gui_stub.py")
+        with open(path, "w") as f:
+            f.write(code)
+        gui = subprocess.Popen([sys.executable, path], stdout=subprocess.PIPE, text=True, cwd=ROOT)
+        try:
+            pid = next(int(line.split()[1]) for line in gui.stdout if line.startswith("PID"))
+            self.assertTrue(_running(pid))
+        finally:
+            gui.kill()  # as the task manager does
+        gui.stdout.close()
+        gui.wait()
+        self.assertTrue(_wait(lambda: not _running(pid), 10))
+
     def test_worker_controls(self):
         import time
         from simulation.app import SimWorker

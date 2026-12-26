@@ -18,6 +18,7 @@ the controller; a stop during a cycle records it as failed and latches FAULT unt
 """
 import collections
 import multiprocessing
+import os
 import queue
 import threading
 import time
@@ -28,6 +29,7 @@ from sorting_gui import CLASSES, ppm  # reused from the physical GUI (Step 11), 
 from simulation import camera_vision as cvn
 from simulation import view3d
 
+CAM_IDLE_S = 0.005  # pause between idle camera frames (rendering + recognition take ~0.08 s)
 VIEW_CMDS = ("view", "orbit", "zoom", "size3d")
 CPU_VIEW, GPU_VIEW = "TinyRenderer (CPU)", "OpenGL (GPU)"
 
@@ -37,6 +39,10 @@ def cam_text(age, moving, fps):
     if moving or age > 3.0:
         return "FROZEN  \u00b7  %d s old" % age
     return "LIVE  \u00b7  %s FPS  \u00b7  %.1f s old" % ("%.1f" % fps if fps else "-", age)
+
+
+class _Stopped(Exception):
+    """Stop pressed while the camera frame for the next target was being drawn."""
 
 
 class SimWorker(object):
@@ -108,6 +114,7 @@ class SimWorker(object):
             self.ss = SortingSim(self.sim, realtime=True)
             ad = self.ss.adapter
             ad.speed, ad.on_step, ad.halt = self.speed, self._on_step, self.halt
+            self.sim.on_strip = self._on_strip
             self.orbit = view3d.preset(self.sim, "perspective")
             names, extra = cvn.scenes(self.sim)[self.scene]
             self.sim.place(names, extra)
@@ -125,13 +132,21 @@ class SimWorker(object):
                 self._commands()
                 if self.ctl.state == "OBSERVE":
                     t = time.monotonic()
-                    frame, dets, rej, res = self.ss.tick(self.light)
+                    try:
+                        frame, dets, rej, res = self.ss.tick(self.light)
+                    except _Stopped:
+                        if self.cmds.empty() and not self.pending:
+                            time.sleep(0.001)  # the stop command itself follows the halt flag
+                        continue
                     self.duration += time.monotonic() - t
+                    if res is not None:
+                        self._publish()  # a cycle ended (or was stopped): state first, the large image after it
                     self._publish(cam=cvn.draw(frame, dets, rej, self.ss.vis.ws, self.ss.vis.fps, self.light), cam_t=t)
                     if self.ctl.state == "STOPPED" and self.ctl.reason == "no_valid_objects_left":
                         self._say("no valid objects left: add objects and press Start")
-                elif time.monotonic() - last_cam > 0.5 and (self._gpu() or time.monotonic() - self._view_t > 0.5):
-                    # idle: live feed + vision, no controller step (not during orbit/zoom with
+                elif time.monotonic() - last_cam > (CAM_IDLE_S if time.monotonic() - self._view_t > 0.5 else 0.5) and (
+                        self._gpu() or time.monotonic() - self._view_t > 0.5):
+                    # idle: live feed + vision, no controller step (slower during orbit/zoom, not at all with
                     # TinyRenderer: the ~0.65 s camera render would freeze the 3D view)
                     self.sim.step(24)
                     t = time.monotonic()
@@ -139,7 +154,7 @@ class SimWorker(object):
                     self._publish(cam=cvn.draw(frame, dets, rej, self.ss.vis.ws, self.ss.vis.fps, self.light), cam_t=t)
                     last_cam = time.monotonic()
                 else:
-                    time.sleep(0.03)
+                    time.sleep(0.005)
         except Exception as e:  # shown in the GUI; the simulation stops
             self.error = repr(e)
             self._say("ERROR: %r" % (e,))
@@ -151,6 +166,11 @@ class SimWorker(object):
         finally:
             if self.ss is not None:
                 self.sim.close()
+
+    def _on_strip(self):
+        time.sleep(0.0005)  # lets the queue's thread have the GIL
+        if self.halt.is_set() and self.ctl is not None and self.ctl.state == "OBSERVE":
+            raise _Stopped()
 
     def _view_cmd(self, cmd, arg):
         """3D-view/speed commands (safe during motion). Returns False for other commands."""
@@ -309,6 +329,10 @@ class SimWorker(object):
 def _child(cfg, cmds, out_q, halt, poses, view):
     """SimProcess entry: SimWorker in this process; snapshots + log lines go to out_q."""
     view3d.fast_timer()  # finer motion pacing (wall clock only; physics steps are the same)
+    parent = multiprocessing.parent_process()
+    end = threading.Thread(target=lambda: (parent.join(), os._exit(1)))  # GUI killed or crashed: do not live on
+    end.daemon = True
+    end.start()
     pending = []
 
     def sink(seq, upd, log):
@@ -657,6 +681,13 @@ class App(object):
             self.pending_zoom = 1.0
         self._next = t0 + self.period / 1000.0
         seq, snap = self.w.snapshot()
+        if seq != self.seq and "status" in snap:
+            self.seq = seq  # before the images: painting those takes time, and Stop must show at once
+            self._status(snap["status"])
+            for k, v in snap["stats"].items():
+                ok, bad = self.stat_rows[k]
+                ok.configure(text=str(v["ok"]))
+                bad.configure(text=str(v["failed"]), fg=RED if v["failed"] else MUTED)
         if "view3d" in snap and self._show(self.img3d, "3d", snap["view3d"]):
             self.times3d.append(time.perf_counter())
         if "cam" in snap:
@@ -669,13 +700,6 @@ class App(object):
         if self.shown.get("3d"):  # images really shown in the last second; a still scene is not redrawn
             self.render_lbl.configure(text="%s  \u00b7  %s" % (
                 snap.get("renderer", CPU_VIEW), "%d FPS" % len(self.times3d) if self.times3d else "still"))
-        if seq != self.seq and "status" in snap:
-            self.seq = seq
-            self._status(snap["status"])
-            for k, v in snap["stats"].items():
-                ok, bad = self.stat_rows[k]
-                ok.configure(text=str(v["ok"]))
-                bad.configure(text=str(v["failed"]), fg=RED if v["failed"] else MUTED)
         if getattr(self.w, "_ended", False) and not snap.get("status"):
             self.pill.configure(text="  SIMULATOR ERROR  ", bg=RED, fg="white")
         self.speed_lbl.configure(text="%.2fx" % self.speed.get())

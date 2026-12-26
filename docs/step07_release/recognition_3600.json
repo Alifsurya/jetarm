@@ -1,0 +1,197 @@
+{
+  "data_kind": "synthetic (same artwork as templates; NOT JetArm camera accuracy)",
+  "dataset": "waste_dataset_synth_v1",
+  "split": "all",
+  "every": 1,
+  "offset": 0,
+  "excluded_items": [],
+  "only_item": null,
+  "params": {
+    "nfeatures": 1500,
+    "ratio": 0.8,
+    "ratio_retry": 0.85,
+    "angle_tol": 25.0,
+    "center_tol": 0.4,
+    "min_inliers": 10,
+    "retry_inliers": 15,
+    "ransac_px": 5.0,
+    "min_ncc": 0.3,
+    "min_margin": 0.12,
+    "min_side_px": 40,
+    "max_side_ratio": 3.0,
+    "max_cards": 3,
+    "top_k": 12,
+    "ransac_iters": 500,
+    "preprocess": "clahe"
+  },
+  "images": 3600,
+  "counts": {
+    "correct": 3599,
+    "reject": 1
+  },
+  "item_accuracy_known": 0.9997,
+  "item_precision_accepted": 1.0,
+  "category_accuracy_known": 0.9997,
+  "reject_reasons": {
+    "ambiguous": 1
+  },
+  "by_lighting": {
+    "bright": {
+      "correct": 600
+    },
+    "dim": {
+      "correct": 1199,
+      "reject": 1
+    },
+    "normal": {
+      "correct": 1200
+    },
+    "shadow": {
+      "correct": 600
+    }
+  },
+  "by_item": {
+    "banana_peel": {
+      "correct": 300
+    },
+    "broken_bones": {
+      "correct": 300
+    },
+    "cigarette_end": {
+      "correct": 300
+    },
+    "disposable_chopsticks": {
+      "correct": 300
+    },
+    "ketchup": {
+      "correct": 300
+    },
+    "marker": {
+      "correct": 300
+    },
+    "oral_liquid_bottle": {
+      "correct": 300
+    },
+    "plastic_bottle": {
+      "correct": 300
+    },
+    "plate": {
+      "correct": 300
+    },
+    "storage_battery": {
+      "correct": 299,
+      "reject": 1
+    },
+    "toothbrush": {
+      "correct": 300
+    },
+    "umbrella": {
+      "correct": 300
+    }
+  },
+  "confusion_errors": {},
+  "per_item": {
+    "banana_peel": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "n": 300
+    },
+    "broken_bones": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "n": 300
+    },
+    "cigarette_end": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "n": 300
+    },
+    "disposable_chopsticks": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "n": 300
+    },
+    "oral_liquid_bottle": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "n": 300
+    },
+    "toothbrush": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "n": 300
+    },
+    "ketchup": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "n": 300
+    },
+    "plate": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "n": 300
+    },
+    "storage_battery": {
+      "precision": 1.0,
+      "recall": 0.9967,
+      "n": 300
+    },
+    "marker": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "n": 300
+    },
+    "umbrella": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "n": 300
+    },
+    "plastic_bottle": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "n": 300
+    }
+  },
+  "per_category": {
+    "food_waste": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "n": 900
+    },
+    "hazardous_waste": {
+      "precision": 1.0,
+      "recall": 0.9989,
+      "n": 900
+    },
+    "recyclable_waste": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "n": 900
+    },
+    "residual_waste": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "n": 900
+    }
+  },
+  "confusion_category": {
+    "food_waste->food_waste": 900,
+    "hazardous_waste->hazardous_waste": 899,
+    "hazardous_waste->reject": 1,
+    "recyclable_waste->recyclable_waste": 900,
+    "residual_waste->residual_waste": 900
+  },
+  "loo_unknown": {
+    "images": 3600,
+    "false_accepts": 0,
+    "by_item": {}
+  },
+  "bbox_iou_mean": 0.957,
+  "center_err_px_p95": 12.4,
+  "infer_ms_p50": 62.8,
+  "infer_ms_p95": 94.3,
+  "negatives": {
+    "reject_ok": 72
+  },
+  "host_note": "laptop timing; Jetson Nano latency not measured"
+}

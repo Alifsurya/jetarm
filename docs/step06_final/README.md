@@ -1,5 +1,8 @@
 # Visual and performance upgrade: final validation (2026-12-26)
 
+**Superseded for camera FPS, Stop, recognition time, `storage_battery` and the 23 FPS mode by
+[../step07_release/README.md](../step07_release/README.md).**
+
 SIMULATION ONLY, APPROXIMATE_MODEL: laptop numbers, no evidence for the real JetArm or the Jetson (PENDING_HARDWARE).
 AMD Radeon integrated GPU, 60 Hz monitor, 3D view 834x521. Code: commits `f49c4b8` (gripper) and `aedff00`
 (presets, GUI, launcher).

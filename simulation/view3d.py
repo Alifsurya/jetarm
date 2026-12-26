@@ -33,7 +33,8 @@ LOCK_S = 0.02  # never wait longer for a lock: its owner may have crashed
 
 def fast_timer():
     """1 ms instead of ~15.6 ms sleep granularity on Windows, for this process. Windows 11 may ignore that and
-    slow a process down when its window is not visible, and the view process's never is: opt out."""
+    slow a process down when its window is not visible, and the view process's never is: opt out.
+    Without this in the GUI and the view process the view runs at 23 FPS (three 15.6 ms ticks per picture)."""
     if sys.platform == "win32":
         import ctypes
         from ctypes import wintypes

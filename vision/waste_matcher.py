@@ -2,7 +2,8 @@
 
 Pipeline per frame (BGR uint8):
   1. preprocess: gray + CLAHE (default; or equalize/none) for lighting changes
-  2. ORB keypoints inside the ROI mask, matched to each of the 12 card templates (ratio test)
+  2. ORB keypoints inside the ROI mask, matched to each of the 12 card templates (ratio test, then only
+     the matches that agree on the card's rotation and centre; a looser ratio if no card is found)
   3. RANSAC homography template->frame per template; geometric checks on the projected quad
      (convex, area, side ratio) handle rotation, scale and perspective
   4. rectify the quad back to template size, normalized cross-correlation (TM_CCOEFF_NORMED,
@@ -10,12 +11,13 @@ Pipeline per frame (BGR uint8):
   5. accept only if inliers >= min_inliers, NCC >= min_ncc, NCC margin to the runner-up
      >= min_margin and ORB and NCC agree on the item; otherwise rejected unknown/ambiguous
   6. repeat 2-5 outside the accepted cards until nothing new is found: strong cards use up the
-     ORB budget and the top_k places, which hid weaker cards next to them
+     ORB budget, which hid weaker cards next to them
 Output: item_id, class_id (=category), bbox/center in full-frame px, scores, timing.
 Scores are not probabilities; thresholds are synthetic-dev defaults until real validation.
 Python 3.6 / OpenCV 3 compatible.
 """
 import time
+from multiprocessing.pool import ThreadPool
 
 import cv2
 import numpy as np
@@ -25,14 +27,18 @@ import numpy as np
 DEFAULTS = {
     "nfeatures": 1500,      # frame ORB budget
     "ratio": 0.8,           # Lowe ratio test
+    "ratio_retry": 0.85,    # second try when the first finds no card (small print, e.g. storage_battery)
+    "angle_tol": 25.0,      # deg, matches must agree on the card rotation
+    "center_tol": 0.4,      # card sides, matches must agree on the card centre
     "min_inliers": 10,      # RANSAC inliers for a candidate
+    "retry_inliers": 15,    # the looser ratio needs more: tune split has true cards >= 21, false ones <= 13
     "ransac_px": 5.0,
     "min_ncc": 0.30,        # rectified-card correlation with the best template
     "min_margin": 0.12,     # best minus second-best NCC (ambiguity)
     "min_side_px": 40,
     "max_side_ratio": 3.0,  # longest/shortest quad side (perspective sanity)
     "max_cards": 3,
-    "top_k": 4,             # only the templates with most ratio-test matches get RANSAC
+    "top_k": 12,            # only the templates with most matches get RANSAC
     "ransac_iters": 500,
     "preprocess": "clahe",  # clahe | equalize | none
 }
@@ -63,6 +69,8 @@ def _orb(n):
 
 
 class WasteMatcher(object):
+    pool = None  # threads shared by all matchers of the process
+
     def __init__(self, cards, classes, **params):
         """cards: {item_id: BGR square crop}; classes: config 'classes' list (id/item_id/category)."""
         self.p = merge_params(params)
@@ -80,30 +88,57 @@ class WasteMatcher(object):
             if des is None or len(kp) < self.p["min_inliers"]:
                 raise ValueError("template %s has too few features" % c["item_id"])
             self.templates.append({"cls": c, "gray": g, "kp": kp, "des": des})
+        first = 0
+        for t in self.templates:
+            t.update(first=first, angle=np.float32([k.angle for k in t["kp"]]), pt=np.float32([k.pt for k in t["kp"]]),
+                     size=np.float32([k.size for k in t["kp"]]))
+            first += len(t["kp"])
+        self.all_des = np.vstack([t["des"] for t in self.templates])
+        WasteMatcher.pool = WasteMatcher.pool or ThreadPool(4)  # OpenCV releases the GIL; same results as in a loop
         self.side = self.templates[0]["gray"].shape[0]
         self.matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
 
-    def _candidates(self, kp, des):
+    def _match(self, des):
+        """Per template the two nearest frame descriptors of each of its features (one call: faster)."""
+        pairs = self.matcher.knnMatch(self.all_des, des, k=2)
+        out, i = [], 0
+        for t in self.templates:
+            out.append(pairs[i:i + len(t["kp"])])
+            i += len(t["kp"])
+        return out
+
+    def _candidates(self, kp, des, ratio=None, pairs=None):
+        ratio, pairs = ratio or self.p["ratio"], pairs or self._match(des)
+        frame_angle, frame_size = np.float32([k.angle for k in kp]), np.float32([k.size for k in kp])
+        frame_pt = np.float32([k.pt for k in kp])
+        need = self.p["min_inliers"] if ratio <= self.p["ratio"] else self.p["retry_inliers"]
         matched = []
         for i, t in enumerate(self.templates):
-            pairs = self.matcher.knnMatch(t["des"], des, k=2)
-            good = [m[0] for m in pairs if len(m) == 2 and m[0].distance < self.p["ratio"] * m[1].distance]
-            if len(good) >= self.p["min_inliers"]:
-                matched.append((len(good), i, good))
-        matched.sort(key=lambda c: -c[0])
-        out = []
-        for _, i, good in matched[:self.p["top_k"]]:
-            t = self.templates[i]
-            src = np.float32([t["kp"][m.queryIdx].pt for m in good]).reshape(-1, 1, 2)
-            dst = np.float32([kp[m.trainIdx].pt for m in good]).reshape(-1, 1, 2)
-            H, inl = cv2.findHomography(src, dst, cv2.RANSAC, self.p["ransac_px"],
-                                        maxIters=int(self.p["ransac_iters"]))
-            if H is None:
+            good = [m[0] for m in pairs[i] if len(m) == 2 and m[0].distance < ratio * m[1].distance]
+            if len(good) < need:
                 continue
-            n = int(inl.sum())
-            if n >= self.p["min_inliers"]:
-                out.append((n, i, H, inl.ravel().astype(bool), [m.trainIdx for m in good]))
-        out.sort(key=lambda c: -c[0])
+            # features of one card agree on its rotation and centre, wrong matches on neither: keep the largest group
+            q = np.array([m.queryIdx for m in good]) - t["first"]
+            k = np.array([m.trainIdx for m in good])
+            turn = frame_angle[k] - t["angle"][q]
+            near = np.abs((turn[:, None] - turn[None, :] + 180) % 360 - 180) < self.p["angle_tol"]
+            scale, a = frame_size[k] / t["size"][q], np.deg2rad(turn)
+            x, y = (self.side / 2.0 - t["pt"][q]).T * scale
+            center = frame_pt[k] + np.stack([x * np.cos(a) - y * np.sin(a), x * np.sin(a) + y * np.cos(a)], axis=1)
+            near &= (np.linalg.norm(center[:, None] - center[None, :], axis=2)
+                     < self.p["center_tol"] * self.side * scale[:, None])
+            keep = near[near.sum(axis=1).argmax()]
+            if keep.sum() >= need:
+                matched.append((int(keep.sum()), i, q[keep], k[keep]))
+        matched.sort(key=lambda m: -m[0])
+
+        def fit(m):
+            _, i, q, k = m
+            H, inl = cv2.findHomography(self.templates[i]["pt"][q].reshape(-1, 1, 2), frame_pt[k].reshape(-1, 1, 2),
+                                        cv2.RANSAC, self.p["ransac_px"], maxIters=int(self.p["ransac_iters"]))
+            return None if H is None else (int(inl.sum()), i, H, inl.ravel().astype(bool), k)
+        out = [r for r in self.pool.map(fit, matched[:self.p["top_k"]]) if r and r[0] >= need]
+        out.sort(key=lambda r: -r[0])
         return out
 
     def _quad_reason(self, quad, shape, inner):
@@ -167,14 +202,17 @@ class WasteMatcher(object):
         """One ORB + homography + NCC search inside mask -> up to limit accepted cards."""
         kp, des = self.orb.detectAndCompute(gray, mask)
         dets = []
-        used = np.zeros(len(kp), bool)
-        if des is not None and len(kp) >= self.p["min_inliers"]:
-            corners = np.float32([[0, 0], [self.side, 0], [self.side, self.side],
-                                  [0, self.side]]).reshape(-1, 1, 2)
-            for n, i, H, inl, idx in self._candidates(kp, des):
+        if des is None or len(kp) < self.p["min_inliers"]:
+            return dets
+        pairs = self._match(des)
+        corners = np.float32([[0, 0], [self.side, 0], [self.side, self.side],
+                              [0, self.side]]).reshape(-1, 1, 2)
+        for ratio in (self.p["ratio"], self.p["ratio_retry"]):
+            used = np.zeros(len(kp), bool)
+            for n, i, H, inl, idx in self._candidates(kp, des, ratio, pairs):
                 if len(dets) >= limit:
                     break
-                own = [k for k, ok in zip(idx, inl) if ok]
+                own = idx[inl]
                 if used[own].sum() > len(own) // 2:
                     continue  # same card region already explained by a stronger candidate
                 quad = cv2.perspectiveTransform(corners, H).reshape(-1, 2)
@@ -196,6 +234,8 @@ class WasteMatcher(object):
                     rejected.append(cand)
                 else:
                     dets.append(cand)
+            if dets:
+                break
         return dets
 
     def _record(self, quad, H, n, cls):

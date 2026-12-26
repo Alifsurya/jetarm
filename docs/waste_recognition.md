@@ -5,22 +5,26 @@
 ## Pipeline
 1. Templates: 12 crops from the official sheet (`config/waste_items.json`, sha256 checked), 150 px.
 2. Preprocess: gray + CLAHE (lighting); NCC is gain/offset invariant.
-3. ORB keypoints inside the ROI mask (`vision.workspace.workspace_mask`), ratio test per template;
-   RANSAC homography only for the `top_k` templates with most matches (rotation, scale, perspective).
+3. ORB keypoints inside the ROI mask (`vision.workspace.workspace_mask`), ratio test per template. Only the largest
+   group of matches that agree on the card's rotation (`angle_tol`) and centre (`center_tol`) goes on to the RANSAC
+   homography (rotation, scale, perspective), for up to `top_k` templates (12 = all), in 4 threads. If no card is
+   found: once more with `ratio_retry`, which then needs `retry_inliers`.
 4. Geometry checks on the projected quad: convex, min side, side ratio, fully in frame (`partial`),
    corners inside the eroded ROI (`roi_edge`).
 5. Rectify quad -> template size, NCC against all 12. Accept only if inliers >= `min_inliers`,
    NCC >= `min_ncc`, NCC margin to runner-up >= `min_margin` and ORB/NCC agree on the item.
    Else reject: `unknown`, `ambiguous`, `bad_geometry`, `partial`, `roi_edge`.
-6. Repeat 3-5 outside the accepted cards until nothing new is found (2026-12-26): strong cards otherwise use up
-   the ORB features and `top_k` places and hide weaker ones. About twice the time per frame (laptop p50 57 -> 117 ms).
-   All 3,600 synthetic images: 3,572 correct, 0 wrong, 28 rejected (before: 3,557 / 0 / 43); 0 leave-one-out accepts.
+6. Repeat 3-5 outside the accepted cards until nothing new is found: strong cards otherwise use up the ORB features
+   and hide weaker ones.
+   All 3,600 synthetic images (2026-12-26): 3,599 correct, 0 wrong, 1 rejected; 0 leave-one-out accepts; laptop p50
+   63 ms (one search, before 2026-12-26: 3,557 / 0 / 43, 57 ms; repeated search without step 3's grouping: 3,572, 117 ms).
 7. Output per card: `item_id`, `class_id` (category from config), `yolo_id`, `quad_px`,
    `bbox_xyxy_px`, `center_px` (projected card center), `inliers`, `ncc`, `ncc_margin`, `infer_ms`,
    `bbox_semantics=card_face`, `valid=False` (not actionable before Step 07). Up to `max_cards`.
 
 Scores are not probabilities. Defaults (min_inliers 10, min_ncc 0.30, min_margin 0.12, CLAHE)
-come from `tune` on the synthetic tune split; re-tune on real JetArm validation (Step 05B).
+come from `tune` on the synthetic tune split. `center_tol` 0.4 and `retry_inliers` 15 were chosen on the tune split and
+development scenes (retry: true cards >= 21 inliers, false ones <= 13). Re-tune on real JetArm validation (Step 05B).
 
 ## Method choice (Step 05, synthetic, laptop)
 - Splits by manifest row: tune = idx % 5 == 0 (720), eval = rest (2,880). `tune` never reads eval rows.

@@ -8,6 +8,9 @@ from simulation import meshes as M
 from simulation import model
 
 VIEWS = ("perspective", "front", "side", "top_down")
+CAM_STILL_RAD, CAM_STILL_M, CAM_STILL_Q = 5e-4, 1e-4, 1e-3  # wrist camera: joints, block position, quaternion:
+# smaller changes (< 0.5 px) are not drawn; resting blocks creep this much in ~8 s, the arm returns within ~3e-4 rad
+CAM_STRIP_PX = 100000  # wrist camera: pixels drawn in one go (~50 ms; TinyRenderer holds the Python GIL)
 
 
 class JetArmSim(object):
@@ -38,7 +41,8 @@ class JetArmSim(object):
             raise ValueError("URDF lacks joints %s" % missing)
         self.arm = [names[n] for n in cfg["robot"]["arm_joints"]]
         self.grip = [names[n] for n in cfg["robot"]["gripper_joints"]]
-        self.objects, self._extra = {}, []
+        self.objects, self._extra, self._cam = {}, [], {}  # _cam: last wrist-camera frame per lighting
+        self.on_strip = None  # hook between two strips of a wrist-camera frame; may raise to give it up
         self._objects(specs)
         if gui:
             p.addUserDebugText("SIMULATION ONLY - %s, SIM_ONLY sizes" % self.model_status, [-0.25, 0.3, 0.42],
@@ -225,18 +229,76 @@ class JetArmSim(object):
 
     def jetarm_camera(self, lighting="normal"):
         """RGB frame of the virtual wrist camera under a SIM_ONLY lighting preset (renderer
-        parameters, not lux)."""
+        parameters, not lux). TinyRenderer needs ~0.6 s for all pixels, so only the windows around
+        blocks that moved, came or went since the last frame are drawn again; the result is the full
+        render (test_camera_partial_render). Moves far below a pixel do not count (CAM_STILL_*)."""
         import numpy as np
         import cv2
-        view, proj, (w, h) = self.jetarm_view()
         c = self.cfg["cameras"]["jetarm"]
         light, ss = c["lighting"][lighting], c.get("supersample", 1)  # render ss x larger, area-average down
-        img = p.getCameraImage(w * ss, h * ss, view, proj, renderer=p.ER_TINY_RENDERER, lightDirection=light["direction"],
-                               lightAmbientCoeff=light["ambient"], lightDiffuseCoeff=light["diffuse"],
-                               lightSpecularCoeff=light.get("specular", 0.05), shadow=light.get("shadow", 0),
-                               flags=p.ER_NO_SEGMENTATION_MASK, **self.k)[2]  # no mask: never used
-        img = np.reshape(np.asarray(img, np.uint8), (h * ss, w * ss, 4))[:, :, :3]
-        return cv2.resize(img, (w, h), interpolation=cv2.INTER_AREA) if ss > 1 else img
+        joints = np.array(self.joints(self.arm + self.grip))
+        poses = {b: np.array(sum(p.getBasePositionAndOrientation(b, **self.k), ()))
+                 for b in [o["body"] for o in self.objects.values()] + self._extra}
+        old = self._cam.get(lighting)
+        if old and np.abs(joints - old["joints"]).max() > CAM_STILL_RAD:
+            old = None
+        view, proj, (w, h) = old["view"] if old else self.jetarm_view()
+        W, H = w * ss, h * ss
+
+        def draw(img, x, y, rw, rh):
+            """Fill that window of img in strips of <= CAM_STRIP_PX, with the hook before each."""
+            rows = rh if light.get("shadow", 0) else max(CAM_STRIP_PX // rw // ss * ss, ss)  # shadows: only right in one go
+            for y0 in range(y, y + rh, rows):
+                n = min(rows, y + rh - y0)
+                if self.on_strip:
+                    self.on_strip()
+                img[y0:y0 + n, x:x + rw] = strip(x, y0, rw, n)
+
+        def strip(x, y, rw, rh):
+            """Pixels x..x+rw, y..y+rh of the full image: the same projection, cut to that window."""
+            P = np.reshape(proj, (4, 4)).T.copy()
+            P[0] = P[0] * W / rw + P[3] * (W - 2 * x - rw) / rw
+            P[1] = P[1] * H / rh - P[3] * (H - 2 * y - rh) / rh
+            img = p.getCameraImage(rw, rh, view, P.T.ravel().tolist(), renderer=p.ER_TINY_RENDERER,
+                                   lightDirection=light["direction"], lightAmbientCoeff=light["ambient"],
+                                   lightDiffuseCoeff=light["diffuse"], lightSpecularCoeff=light.get("specular", 0.05),
+                                   shadow=light.get("shadow", 0), flags=p.ER_NO_SEGMENTATION_MASK, **self.k)[2]
+            return np.reshape(np.asarray(img, np.uint8), (rh, rw, 4))[:, :, :3]
+
+        def window(body):
+            """(x, y, w, h) around the body in the image, None if outside, all of it if too close."""
+            lo, hi = p.getAABB(body, **self.k)
+            q = np.array([[a, b, d, 1.0] for a in (lo[0], hi[0]) for b in (lo[1], hi[1]) for d in (lo[2], hi[2])])
+            q = q.dot(np.reshape(view, (4, 4))).dot(np.reshape(proj, (4, 4)))
+            if q[:, 3].max() <= c["near"]:
+                return None
+            if q[:, 3].min() <= c["near"]:
+                return 0, 0, W, H
+            u, v = (q[:, 0] / q[:, 3] + 1) * W / 2, (1 - q[:, 1] / q[:, 3]) * H / 2
+            x0, y0 = max(int(u.min()) - 4, 0) // ss * ss, max(int(v.min()) - 4, 0) // ss * ss
+            x1, y1 = min(-(-(int(u.max()) + 4) // ss) * ss, W), min(-(-(int(v.max()) + 4) // ss) * ss, H)
+            return (x0, y0, x1 - x0, y1 - y0) if x1 > x0 and y1 > y0 else None
+
+        new = {b: old["seen"][b] for b in poses if old and b in old["seen"]
+               and (np.abs(poses[b] - old["seen"][b][0]) <= [CAM_STILL_M] * 3 + [CAM_STILL_Q] * 4).all()}  # not moved
+        moved = [b for b in poses if b not in new]
+        new.update((b, (poses[b], window(b))) for b in moved)
+        dirty = [r for r in [new[b][1] for b in moved] + ([old["seen"][b][1] for b in old["seen"] if b in moved or b not in poses]
+                                                          if old else []) if r]
+        if old and not dirty:
+            old["seen"] = new
+            return old["small"].copy()
+        if not old or light.get("shadow", 0) or sum(r[2] * r[3] for r in dirty) > 0.7 * W * H:
+            img, dirty = np.empty((H, W, 3), np.uint8), [(0, 0, W, H)]  # shadows reach outside a body's window
+        else:
+            img = old["img"]
+        self._cam.pop(lighting, None)  # not usable if on_strip raises half-way
+        for r in set(dirty):
+            draw(img, *r)
+        small = cv2.resize(img, (w, h), interpolation=cv2.INTER_AREA) if ss > 1 else img
+        self._cam[lighting] = {"joints": old["joints"] if old else joints, "view": (view, proj, (w, h)), "seen": new,
+                               "img": img, "small": small}
+        return small.copy()
 
     def place(self, names, extra=()):
         """Put the named objects on a grid around the recognition-area centre (closest cells first,
