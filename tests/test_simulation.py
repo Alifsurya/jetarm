@@ -455,7 +455,8 @@ class SortingSimTest(unittest.TestCase):
 
     def test_home_after_stop_near_block(self):  # SIM-05B: Stop with the fingers around / holding a block
         sim, a = self.sim, self.ss.adapter
-        for phase, steps in (("descend", int(self.ss.adapter.c["slow_s"] * 240 * 0.95)), ("lift", 40)):
+        for phase, steps in (("descend", int(self.ss.adapter.c["slow_s"] * 240 * 0.95)), ("close", 30), ("close", 100),
+                             ("lift", 40), ("release", 5), ("release", 60), ("retreat", 20)):
             a.reset()
             sim.place(["color_red"])
             sim.step(60)
@@ -473,11 +474,17 @@ class SortingSimTest(unittest.TestCase):
             a.on_step = None
             self.assertEqual(res["status"], "failed")
             self.assertIn("stop requested during " + phase, res["detail"])
+            self.assertEqual(n[0], steps)  # not one physics step after the stop, gripper motion included
             a.halt.clear()
             home = a.home()
             self.assertEqual(home["status"], "ok", home["detail"])
             self.assertLess(max(abs(u - v) for u, v in zip(sim.joints(sim.arm), a.observe[0])), 0.06)
-            self.assertEqual(home["dropped"] is not None, phase == "lift")
+            self.assertEqual(home["dropped"] is not None, phase == "lift" or (phase, steps) == ("close", 100))
+            if phase != "lift":  # not carried along between the fingers (a dropped one goes to the bin on Reset)
+                sim.step(60)
+                self.assertLess(pybullet.getBasePositionAndOrientation(sim.objects["color_red"]["body"], **sim.k)[0][2], 0.02)
+            self.assertEqual(a.placed, {"DROP_COLOR_RED": [sim.objects["color_red"]["body"]]}
+                             if phase in ("release", "retreat") else {})  # Reset must empty that zone
         a.reset()
 
 

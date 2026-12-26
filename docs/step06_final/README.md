@@ -13,14 +13,27 @@ AMD Radeon integrated GPU, 60 Hz monitor, 3D view 834x521. Code: commits `f49c4b
 | 1% low, pauses included | - | 16.9 | >= 24 | no: a robot at rest is not redrawn |
 | Camera (OpenCV input), observing | ~0.7 | **0.8** | 10-15 | **no** |
 | Change of view, click to picture | not measured | p95 43 ms (n = 40) | p95 <= 100 ms | yes |
-| Stop, click to FAULT on screen | not measured | median 81, **p95 182 ms** (n = 17) | p95 <= 100 ms | **no** |
+| Stop, click to FAULT on screen (on AC power) | median 66, p95 380 ms | median 70, p95 88 ms (n = 45) | p95 <= 100 ms | yes |
 | Stability | - | 32.8 min, no crash | >= 30 min | yes |
 | Sorting | 64/64 | 64/64, 0 faults | not lower | yes |
 | OpenCV evaluation (normal/dim/bright/shadow) | 14/15/15/16 of 16 | same, 0 wrong, 0 false accepts | not lower | yes |
 | Regression tests | 119-120 | 122/122 | all | yes |
 
-Stop: the time is until the state is shown. The halt flag is checked in every physics step, but the time until the
-arm stands still was not measured separately.
+Stop: superseded by "Stop response" below. These 17 stops never hit a gripper motion, so 182 ms was too good.
+
+## Stop response (fixed after commit `891559d`)
+Real window, Stop pressed 5 times in each of the 9 motion phases (`stop_before.json`, `stop_after.json`).
+
+| | Median | p95 | Max |
+|---|---|---|---|
+| Before | 66 ms | 380 ms | 504 ms |
+| After | 70 ms | 88 ms | 127 ms |
+
+- Cause: closing and releasing the gripper, and the settling steps, did not check the stop flag. Now every
+  physics step does.
+- Home first opens fingers that may still clamp a block; Reset also clears a block the robot was touching and one
+  already released in a zone (before, that zone was marked free with the block still in it).
+- **On battery an earlier version of the fix measured median 135, p95 280 ms**: the target is met on AC power only.
 
 ## Presets (3 interleaved runs each)
 | Preset | FPS sorting | 1% low moving | FPS orbiting |
@@ -42,9 +55,11 @@ cycles; the 17 failed ones are the 17 cycles stopped on purpose. All 7 classes. 
 after 3 min, 758 MB at the end (+3 %, 751-765 MB in the last 15 min). GUI loop gap p95 29 ms, max 287 ms.
 
 ## Open
+- **OpenCV takes the umbrella card for a red block in some scenes**: 4 of 60 arrangements of three freshly placed
+  blocks (normal light), in the existing pipeline, not covered by `--eval-vision`. The gripper then goes down for a
+  smaller block, touches the card and the run ends in FAULT. Not changed here: OpenCV needs the owner's approval.
 - **Camera 10-15 FPS not met.** TinyRenderer needs ~0.6 s per image. A faster renderer changes the OpenCV input:
   owner approval and a new accuracy evaluation needed.
-- **Stop feedback p95 182 ms.**
 - **23 FPS mode** (3 of 16 runs up to Step 04-1): 0 of 24 later runs, but 12 of those were still without the fix. Hidden
   processes are now exempt from Windows throttling, which can slow frames in this way. Likely cause, not proven.
 - Gripper: the vendor's geared levers are outside, here inside, with slots (see `docs/simulation.md`).

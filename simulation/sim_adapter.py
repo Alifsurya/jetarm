@@ -60,6 +60,7 @@ class SimRobotAdapter(object):
         self.travel = sim.cfg["robot"]["gripper_open_m"][0]
         self.finger_inner0 = 0.006 - 0.003  # finger origin offset minus half finger thickness (URDF)
         obs = sim.cfg["cameras"]["jetarm"]
+        self.clear = 0.0  # opening that lets go of the last planned block
         self.observe = (obs["observe_pose_rad"], obs.get("observe_gripper", 0.0))
         sim.reset_pose(*self.observe)
 
@@ -100,16 +101,22 @@ class SimRobotAdapter(object):
         """Release whatever is held (it drops), lift the gripper straight up to the approach height
         (a stop may leave the fingers around a block), then move to the observe pose, with collision
         checks. Contact with bodies already touched at the start is tolerated while backing away.
-        Returns status, detail and the dropped body (None if nothing was held)."""
+        Returns status, detail and the dropped body (held or touched by the robot, not yet in a zone; or None)."""
         self.stop_flag.clear()
         dropped = None
         if self.cst is not None:
             p.removeConstraint(self.cst, **self.k)
             dropped, self.held, self.cst = self.held, None, None
         self.free = {ct[2] for ct in p.getContactPoints(bodyA=self.sim.robot, **self.k)} - {self.sim.table}
+        clamped = dropped is None and self.free and self._opened() < self.clear  # stopped while closing/releasing
         if dropped is not None:
             self.free.add(dropped)
+        else:  # a block the robot touches is no longer where it was put: Reset clears it away like a dropped one
+            dropped = next(iter(self.free - {b for bodies in self.placed.values() for b in bodies}), None)
         try:
+            if clamped:
+                self.phase = "release"  # let go first, do not carry the block along
+                self._grip(self.clear, self.c["release_steps"])
             tool = [(u + v) / 2 for u, v in zip(*[p.getLinkState(self.sim.robot, f, computeForwardKinematics=True,
                                                                  **self.k)[4] for f in self.fingers])]
             o = self.sim.cfg["objects"]
@@ -137,7 +144,7 @@ class SimRobotAdapter(object):
         if bad:  # checked before any motion
             return self._result("failed", "unreachable: no IK for %s" % ",".join(bad))
         grip = self.opening(size, c["finger_clear_m"])
-        drop = self.opening(size, c["release_clear_m"])  # small: neighbouring zones are ~62 mm apart
+        drop = self.clear = self.opening(size, c["release_clear_m"])  # small: neighbouring zones are ~62 mm apart
         try:
             self._move(way["above_pick"], grip, c["move_s"], "approach")
             self._move(way["grasp"], grip, c["slow_s"], "descend")
@@ -145,6 +152,7 @@ class SimRobotAdapter(object):
             self._move(way["above_pick"], 0.0, c["slow_s"], "lift")
             self._move(way["above_place"], 0.0, c["move_s"], "transport")
             self._move(way["release"], 0.0, c["slow_s"], "lower")
+            self.placed.setdefault(plan["zone_id"], []).append(self.held)  # also if stopped from here on: Reset clears it
             body = self._release(drop)
             self._move(way["above_place"], drop, c["slow_s"], "retreat")
             if p.getContactPoints(bodyA=self.sim.robot, bodyB=body, **self.k):
@@ -153,7 +161,6 @@ class SimRobotAdapter(object):
             self._move(self.observe[0], self.observe[1], c["move_s"], "return")
         except _Abort as e:
             return self._result("failed", "%s during %s" % (e, self.phase))
-        self.placed.setdefault(plan["zone_id"], []).append(body)
         return self._result("ok", "simulated pick and place, released in %s" % plan["zone_id"])
 
     def stop(self):
@@ -165,6 +172,8 @@ class SimRobotAdapter(object):
         return {"status": status, "verified": False, "detail": "sim: " + detail}
 
     def _tick(self):
+        if self.stop_flag.is_set() or self.halt.is_set():  # every step of every motion, gripper and settling too
+            raise _Abort("stop requested")
         self.sim.step()
         if self.on_step:
             self.on_step()
@@ -183,8 +192,6 @@ class SimRobotAdapter(object):
         q0, n = self.sim.joints(self.sim.arm), max(1, int(seconds * 240))
         g0 = grip if self.held is not None else self._opened()  # holding: keep the full grip command
         for i in range(1, n + 1):
-            if self.stop_flag.is_set() or self.halt.is_set():
-                raise _Abort("stop requested")
             s = ease(float(i) / n)
             self.sim.set_arm([a + (b - a) * s for a, b in zip(q0, q)])
             self.sim.set_gripper(g0 + (grip - g0) * s)

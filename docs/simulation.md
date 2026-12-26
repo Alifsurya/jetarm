@@ -270,13 +270,13 @@ Behaviour:
 - Start: automatic sorting (SIM-04 loop) until `no_valid_objects_left`; Start again after adding
   objects begins a new run (controller reset of the processed-position memory first). Start while
   running is ignored; in FAULT it is refused.
-- Stop: sets the adapter halt flag at once (checked every physics step, from the GUI process via a
+- Stop: sets the adapter halt flag at once (checked every physics step, gripper motion included, from the GUI process via a
   `multiprocessing.Event`), then the controller stops. A stop during a cycle aborts the motion where
   it is (tested: joints change < 0.02 rad afterwards), records the cycle as failed
   ("stop requested during <phase>") and latches FAULT until Reset. Software stop of the simulation,
   not an emergency stop.
 - Reset (from STOPPED/FAULT): controller IDLE, statistics and sorting time cleared, the sim operator
-  moves a dropped object and the zones' objects to the bin and confirms the zones free, arm home.
+  moves a dropped object, a block the robot was touching and the zones' objects to the bin and confirms the zones free, arm home.
 - Home (not while sorting): releases a held object, lifts the gripper straight up to the approach height keeping its opening (a Stop may leave the fingers around a block), then moves to the observe pose, with collision checks; contact with bodies already touched when Home starts is tolerated while backing away (SIM-05B review fix).
 - The camera is only read in the observe pose, so during motion the camera panel shows the last scan. Its header
   says so: `LIVE` with the measured camera FPS and image age, or `FROZEN` with the age (robot moving, or > 3 s old).
