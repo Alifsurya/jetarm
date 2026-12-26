@@ -158,6 +158,9 @@ detections matched to ground truth within 15 mm (`--eval-vision`).
 | bright | 15 | 0 | 0 | storage_battery | 2.0 / 7.4 mm |
 | shadow | 16 | 0 | 0 | - | 2.0 / 7.4 mm |
 
+Since 2026-12-26 (matcher searches again outside accepted cards, LAB `min_area` 4000 px^2): 16/16 in every preset,
+0 wrong, 0 false accepts. The table above is the earlier result.
+
 Total 60/64 correct, 0 wrong, 0 false accepts; misses are rejected cards (`bad_geometry`), never a wrong
 class. The max error is a Color Block: its LAB blob includes a visible side face, so the centre shifts
 (the card centre comes from the homography, about 0-1 mm). Speed: ~1.4 FPS (TinyRenderer at 1280x960 +

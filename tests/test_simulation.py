@@ -329,6 +329,24 @@ class VirtualCameraTest(unittest.TestCase):
         for g, t in self.before.items():
             self.assertEqual(os.path.getmtime(os.path.join(ROOT, g)), t)
 
+    def test_umbrella_print_is_not_a_red_block(self):  # a red patch on the card was picked as color_red
+        if not self.cards:
+            self.skipTest("card reference sheet missing")
+        waste = self.vis.waste
+        try:
+            for names in (["umbrella", "broken_bones", "plate"], ["umbrella", "plate", "banana_peel"]):
+                self.sim.place(names)
+                self.sim.step(60)
+                rgb = self.sim.jetarm_camera()
+                self.vis.waste = waste  # cards that crowd out the umbrella in a single matcher pass
+                self.assertEqual(sorted(d["class_id"] if "item_id" not in d else d["item_id"]
+                                        for d in self.vis.step(rgb)[0]), sorted(names))
+                self.vis.waste = None  # even with no card recognised at all the patch is too small for a block
+                self.assertEqual(self.vis.step(rgb)[0], [])
+        finally:
+            self.vis.waste = waste
+            self.vis.stab.reset()
+
 
 class SortingSourceTest(unittest.TestCase):  # SIM-04 without PyBullet
     def test_no_hardware_and_no_ground_truth_in_planning(self):

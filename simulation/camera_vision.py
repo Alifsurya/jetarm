@@ -232,6 +232,7 @@ def fit_colors(sim, out_path, margin=(25, 12, 12)):
                         "source": "simulate_3d.py --fit-colors: PyBullet virtual camera, lighting presets %s, "
                                   "min/max of 10x10 px patches + margin %s; not a JetArm camera profile"
                                   % (list(LIGHTINGS), list(margin))},
+               "params": {"min_area": 4000},  # px^2: block tops are > 7400, red print on a card ~700
                "colors": colors}
     save_profile(out_path, profile)
     return profile

@@ -35,6 +35,23 @@ Real window, Stop pressed 5 times in each of the 9 motion phases (`stop_before.j
   already released in a zone (before, that zone was marked free with the block still in it).
 - **On battery an earlier version of the fix measured median 135, p95 280 ms**: the target is met on AC power only.
 
+## Umbrella card taken for a red block (fixed after commit `527bc77`)
+Strong cards used up the ORB features and `top_k` places, so the umbrella was not recognised and the red patch in its
+print passed as a Color Block; the gripper then hit the card (FAULT). The matcher now searches again outside the
+accepted cards, and the simulator's LAB profile ignores blobs below 4000 px^2 (patch ~720, real blocks >= 7431).
+
+| | Before | After |
+|---|---|---|
+| 240 random 3-object scenes, 4 lights, not used to choose the fix: objects recognised | 635/720 | 708/720 |
+| Same scenes: wrong detections | 4 | 0 |
+| `--eval-vision` (normal/dim/bright/shadow) | 14/15/15/16 of 16 | 16 of 16 each |
+| 3,600 synthetic card images: correct / wrong | 3,557 / 0 | 3,572 / 0 |
+| Same images without their own template: false accepts | not run on all 3,600 | 0 |
+| Recognition time per simulator frame, median (laptop) | 60 ms | 112 ms |
+
+Still missed: `storage_battery` (12 of the 720 objects; not picked, never confused). Not measured on the Jetson Nano or
+with a real camera.
+
 ## Presets (3 interleaved runs each)
 | Preset | FPS sorting | 1% low moving | FPS orbiting |
 |---|---|---|---|
@@ -55,9 +72,6 @@ cycles; the 17 failed ones are the 17 cycles stopped on purpose. All 7 classes. 
 after 3 min, 758 MB at the end (+3 %, 751-765 MB in the last 15 min). GUI loop gap p95 29 ms, max 287 ms.
 
 ## Open
-- **OpenCV takes the umbrella card for a red block in some scenes**: 4 of 60 arrangements of three freshly placed
-  blocks (normal light), in the existing pipeline, not covered by `--eval-vision`. The gripper then goes down for a
-  smaller block, touches the card and the run ends in FAULT. Not changed here: OpenCV needs the owner's approval.
 - **Camera 10-15 FPS not met.** TinyRenderer needs ~0.6 s per image. A faster renderer changes the OpenCV input:
   owner approval and a new accuracy evaluation needed.
 - **23 FPS mode** (3 of 16 runs up to Step 04-1): 0 of 24 later runs, but 12 of those were still without the fix. Hidden

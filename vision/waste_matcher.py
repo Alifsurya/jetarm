@@ -9,6 +9,8 @@ Pipeline per frame (BGR uint8):
      gain/offset invariant) against all 12 templates
   5. accept only if inliers >= min_inliers, NCC >= min_ncc, NCC margin to the runner-up
      >= min_margin and ORB and NCC agree on the item; otherwise rejected unknown/ambiguous
+  6. repeat 2-5 outside the accepted cards until nothing new is found: strong cards use up the
+     ORB budget and the top_k places, which hid weaker cards next to them
 Output: item_id, class_id (=category), bbox/center in full-frame px, scores, timing.
 Scores are not probabilities; thresholds are synthetic-dev defaults until real validation.
 Python 3.6 / OpenCV 3 compatible.
@@ -140,21 +142,44 @@ class WasteMatcher(object):
         inner = None if roi is None else cv2.erode(roi, np.ones((5, 5), np.uint8))
         raw = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         gray = preprocess(raw, self.p["preprocess"])
-        kp, des = self.orb.detectAndCompute(gray, roi)
+        dets, mask = [], None if roi is None else roi.copy()
+        while True:
+            new = self._pass(raw, gray, mask, inner, self.p["max_cards"] - len(dets), rejected)
+            dets += new
+            if not new or len(dets) >= self.p["max_cards"]:
+                break
+            if mask is None:
+                mask = np.full(raw.shape, 255, np.uint8)
+            for d in new:
+                cv2.fillConvexPoly(mask, np.int32(d["quad_px"]), 0)
+        # a candidate rejected in one pass but accepted in a later one is not a reject
+        rejected[:] = [r for r in rejected if "quad_px" not in r or not any(
+            cv2.pointPolygonTest(np.float32(d["quad_px"]).reshape(-1, 1, 2), tuple(r["center_px"]), False) >= 0
+            for d in dets)]
+        if not dets and not rejected:
+            rejected.append({"reason": "unknown", "inliers": 0})
+        ms = (time.perf_counter() - t0) * 1000
+        for d in dets + rejected:
+            d["infer_ms"] = round(ms, 2)
+        return dets
+
+    def _pass(self, raw, gray, mask, inner, limit, rejected):
+        """One ORB + homography + NCC search inside mask -> up to limit accepted cards."""
+        kp, des = self.orb.detectAndCompute(gray, mask)
         dets = []
         used = np.zeros(len(kp), bool)
         if des is not None and len(kp) >= self.p["min_inliers"]:
             corners = np.float32([[0, 0], [self.side, 0], [self.side, self.side],
                                   [0, self.side]]).reshape(-1, 1, 2)
             for n, i, H, inl, idx in self._candidates(kp, des):
-                if len(dets) >= self.p["max_cards"]:
+                if len(dets) >= limit:
                     break
                 own = [k for k, ok in zip(idx, inl) if ok]
                 if used[own].sum() > len(own) // 2:
                     continue  # same card region already explained by a stronger candidate
                 quad = cv2.perspectiveTransform(corners, H).reshape(-1, 2)
                 cand = self._record(quad, H, n, self.templates[i]["cls"])
-                reason = self._quad_reason(quad, frame.shape, inner)
+                reason = self._quad_reason(quad, raw.shape, inner)
                 if reason is None:
                     scores = self._ncc(raw, H)
                     order = np.argsort(scores)[::-1]
@@ -171,11 +196,6 @@ class WasteMatcher(object):
                     rejected.append(cand)
                 else:
                     dets.append(cand)
-        if not dets and not rejected:
-            rejected.append({"reason": "unknown", "inliers": 0})
-        ms = (time.perf_counter() - t0) * 1000
-        for d in dets + rejected:
-            d["infer_ms"] = round(ms, 2)
         return dets
 
     def _record(self, quad, H, n, cls):

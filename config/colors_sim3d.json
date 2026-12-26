@@ -4,6 +4,9 @@
     "status": "SIM_ONLY_VIRTUAL_CAMERA",
     "source": "simulate_3d.py --fit-colors: PyBullet virtual camera, lighting presets ['normal', 'dim', 'bright', 'shadow'], min/max of 10x10 px patches + margin [25, 12, 12]; not a JetArm camera profile"
   },
+  "params": {
+    "min_area": 4000
+  },
   "colors": {
     "merah": {
       "lower": [

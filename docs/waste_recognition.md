@@ -12,7 +12,10 @@
 5. Rectify quad -> template size, NCC against all 12. Accept only if inliers >= `min_inliers`,
    NCC >= `min_ncc`, NCC margin to runner-up >= `min_margin` and ORB/NCC agree on the item.
    Else reject: `unknown`, `ambiguous`, `bad_geometry`, `partial`, `roi_edge`.
-6. Output per card: `item_id`, `class_id` (category from config), `yolo_id`, `quad_px`,
+6. Repeat 3-5 outside the accepted cards until nothing new is found (2026-12-26): strong cards otherwise use up
+   the ORB features and `top_k` places and hide weaker ones. About twice the time per frame (laptop p50 57 -> 117 ms).
+   All 3,600 synthetic images: 3,572 correct, 0 wrong, 28 rejected (before: 3,557 / 0 / 43); 0 leave-one-out accepts.
+7. Output per card: `item_id`, `class_id` (category from config), `yolo_id`, `quad_px`,
    `bbox_xyxy_px`, `center_px` (projected card center), `inliers`, `ncc`, `ncc_margin`, `infer_ms`,
    `bbox_semantics=card_face`, `valid=False` (not actionable before Step 07). Up to `max_cards`.
 
